@@ -632,6 +632,8 @@ process:
 - **Almost no stdout.** Only `aggregate` writes its report to standard
   output when `--output` is omitted. The other commands write to the file
   named by `--output` and cannot be used in the middle of a shell pipeline.
+  Logs, including those of `--verbose`, go to standard error, so
+  `tabpro aggregate -v in.csv > report.json` writes only the report to the file.
 - **Action options cannot contain a comma**, because options are themselves
   comma-separated. `split:t=s:delimiter=,` does not work.
 - **`sort` compares values as they are read**, so CSV columns sort as text.

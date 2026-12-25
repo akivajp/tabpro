@@ -1572,6 +1572,15 @@ def test_merge_keeps_zero_padded_keys_distinct(tmp_path: Path):
             keys=['id'],
         )
 
+def test_compare_prints_nothing_to_standard_output(csv_file: Path, tmp_path: Path):
+    '''回帰テスト: compare の読み込みのメッセージが標準出力に出ないこと。'''
+    completed = run_tabpro(
+        'compare', csv_file.name, csv_file.name,
+        '--query', 'id', '--output', 'diff.csv', cwd=tmp_path,
+    )
+    assert completed.stdout == ''
+    assert 'Loading CSV data' in completed.stderr
+
 def test_compare_matches_keys_across_types(tmp_path: Path):
     '''compare でも数値キーと文字列キーが照合できる。'''
     source = write_file(tmp_path / 'old.jsonl', '{"id": 1, "score": "10"}\n')
@@ -3511,6 +3520,14 @@ def test_main_version_flag_prints_version_and_exits(monkeypatch, capsys):
     assert exc_info.value.code == 0
     captured = capsys.readouterr()
     assert captured.out.startswith('tabpro v')
+
+def test_logs_do_not_mix_into_the_report(csv_file: Path):
+    '''
+    回帰テスト: aggregate -v のレポートを標準出力で受けても、ログが混ざらないこと。
+    '''
+    completed = run_tabpro('aggregate', '-v', csv_file.name, cwd=csv_file.parent)
+    assert json.loads(completed.stdout)['num_rows'] == 3
+    assert 'DEBUG' in completed.stderr
 
 def make_error_args_parser(handler):
     '''parse_and_run の検証用に、失敗する handler を持つパーサを組み立てる。'''
