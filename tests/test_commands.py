@@ -3779,3 +3779,70 @@ def test_second_output_failure_keeps_the_first_output(csv_file: Path, tmp_path: 
             output_invalid=unwritable,
         )
     assert output.read_text(encoding='utf-8') == 'precious'
+
+# --- Excel を経由しても値が変わらないこと -------------------------------
+
+def test_excel_round_trip_keeps_text(tmp_path: Path):
+    """
+    回帰テスト: 文字列が Excel を経由しても、そのまま戻ること。
+
+    以前は 'NA' や 'None' が欠損として読まれ、'=' で始まる文字列は
+    数式として書かれて、どちらも値が消えていた。
+    """
+    values = ['NA', 'None', 'null', 'nan', '#N/A', '=1+2', '=)', '007', '1.10', 'a\nb']
+    source = tmp_path / 'in.jsonl'
+    source.write_text(
+        ''.join(json.dumps({'=k': v, 'v': v}) + '\n' for v in values),
+        encoding='utf-8',
+    )
+    book = tmp_path / 'book.xlsx'
+    output = tmp_path / 'out.jsonl'
+    convert(input_files=[str(source)], output_file=str(book))
+    convert(input_files=[str(book)], output_file=str(output))
+    assert read_jsonl(output) == [{'=k': v, 'v': v} for v in values]
+
+def test_excel_reads_empty_and_error_cells_as_missing(tmp_path: Path):
+    """空のセルとエラー値のセルは、従来どおり欠損として読むこと。"""
+    import openpyxl
+    book = openpyxl.Workbook()
+    book.active.append(['id', 'v'])
+    book.active.append(['1', None])
+    book.active.append(['2', '#N/A'])
+    book.save(tmp_path / 'book.xlsx')
+    rows = [dict(row.items()) for row in Loader(str(tmp_path / 'book.xlsx'), quiet=True)]
+    assert rows == [{'id': '1', 'v': None}, {'id': '2', 'v': None}]
+
+def test_excel_writer_keeps_long_integers(tmp_path: Path):
+    """回帰テスト: 欠損のある列の長い整数が、丸められないこと。"""
+    source = tmp_path / 'in.jsonl'
+    source.write_text(
+        '{"id": 12345678901234567}\n{"id": null}\n{"x": 1}\n', encoding='utf-8',
+    )
+    book = tmp_path / 'book.xlsx'
+    convert(input_files=[str(source)], output_file=str(book))
+    rows = [dict(row.items()) for row in Loader(str(book), quiet=True)]
+    assert rows[0]['id'] == '12345678901234567'
+    assert [row['x'] for row in rows] == [None, None, '1']
+
+def test_excel_date_header_can_be_converted(tmp_path: Path):
+    """回帰テスト: 見出しが日付のブックを JSONL に変換できること。"""
+    import datetime
+    import openpyxl
+    book = openpyxl.Workbook()
+    book.active.append(['id', datetime.datetime(2026, 1, 1), 2025])
+    book.active.append(['1', 'a', 'b'])
+    book.save(tmp_path / 'book.xlsx')
+    output = tmp_path / 'out.jsonl'
+    convert(input_files=[str(tmp_path / 'book.xlsx')], output_file=str(output))
+    assert read_jsonl(output) == [{'id': '1', '2026-01-01 00:00:00': 'a', '2025': 'b'}]
+
+def test_excel_writer_reports_values_it_cannot_hold(tmp_path: Path, capsys):
+    """セルに入らない値を、黙って切り詰めたりトレースバックで落ちたりしないこと。"""
+    source = tmp_path / 'in.jsonl'
+    source.write_text(json.dumps({'long': 'x' * 40000}) + '\n', encoding='utf-8')
+    convert(input_files=[str(source)], output_file=str(tmp_path / 'out.xlsx'))
+    captured = capsys.readouterr()
+    assert 'truncated' in captured.out + captured.err
+    source.write_text(json.dumps({'a': 'x\x0by'}) + '\n', encoding='utf-8')
+    with pytest.raises(ValueError, match='control characters'):
+        convert(input_files=[str(source)], output_file=str(tmp_path / 'out.xlsx'))

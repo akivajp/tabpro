@@ -1,4 +1,5 @@
 from typing import (
+    Any,
     Generator,
 )
 
@@ -7,7 +8,10 @@ import pandas as pd
 
 import openpyxl
 
+from openpyxl.utils.exceptions import IllegalCharacterError
+
 from rich.console import Console
+from rich.markup import escape
 
 from .... logging import logger
 
@@ -22,6 +26,26 @@ from . manage_writers import (
     BaseWriter,
     register_writer,
 )
+
+# Excel の1セルに入る文字数の上限
+MAX_CELL_LENGTH = 32767
+
+# Excel の数値が正確に保てる桁数の上限
+MAX_NUMBER_DIGITS = 15
+
+def to_cell_value(value: Any) -> Any:
+    '''
+    Excel の数値では末尾の桁が変わってしまう整数を、文字列にする。
+
+    Args:
+        value: セルに書く値。
+
+    Returns:
+        書き込みに用いる値。
+    '''
+    if isinstance(value, int) and abs(value) >= 10 ** MAX_NUMBER_DIGITS:
+        return str(value)
+    return value
 
 def get_sheet_names(
     input_file: str,
@@ -147,12 +171,24 @@ def load_workbook_rows(
             input_file,
             sheet_name=sheet_name,
             dtype=str,
+            # NOTE:
+            #   pandas の既定では 'NA'・'None'・'null'・'N/A' などの文字列も
+            #   欠損とみなされ、国コードの NA (ナミビア) のような値が
+            #   黙って消えていた。空のセルだけを欠損として扱う。
+            keep_default_na=False,
+            na_values=[''],
             header=None if no_header else 0,
         )
         # NOTE: NaN を None に変換しておかないと厄介
         df = df.replace([np.nan], [None])
         for _, series in df.iterrows():
-            row = Row.from_dict(series.to_dict())
+            # NOTE:
+            #   見出しのセルが日付だと列名が datetime になり、JSON に
+            #   書けずに落ちていた。値と同じく文字列として扱う。
+            row = Row.from_dict({
+                key if isinstance(key, (str, int, float)) else str(key): value
+                for key, value in series.to_dict().items()
+            })
             if all_sheets:
                 # NOTE:
                 #   複数シートをまとめて読む場合のみ、どのシート由来かを残す。
@@ -201,7 +237,47 @@ class ExcelWriter(BaseWriter):
         #   空入力でも空のブックを出力する。
         #   以前は rows が空だと書き出し自体がスキップされ、
         #   出力ファイルが作られないまま終わっていた。
-        df = pd.DataFrame([row.flat for row in self.rows])
+        # NOTE:
+        #   dtype=object を指定しないと、欠損のある整数の列が float になる。
+        df = pd.DataFrame(
+            [
+                {key: to_cell_value(value) for key, value in row.flat.items()}
+                for row in self.rows or []
+            ],
+            dtype=object,
+        )
+        self._warn_truncated_cells()
         self._open()
-        df.to_excel(self.fobj, index=False, engine='openpyxl')
+        try:
+            with pd.ExcelWriter(self.fobj, engine='openpyxl') as book:
+                df.to_excel(book, index=False)
+                # NOTE:
+                #   openpyxl は '=' で始まる文字列を数式に、'#N/A' などを
+                #   エラー値にする。元の値が失われるため、文字列に戻す。
+                for sheet in book.sheets.values():
+                    for cells in sheet.iter_rows():
+                        for cell in cells:
+                            if cell.data_type in ('f', 'e'):
+                                cell.data_type = 's'
+        except IllegalCharacterError as e:
+            raise ValueError(
+                f'{self.target} cannot be written, because Excel cells '
+                f'cannot hold control characters: {str(e)!r}'
+            ) from e
+
+    def _warn_truncated_cells(self):
+        '''Excel の1セルの上限を超え、切り詰められる値があれば警告する。'''
+        if self.quiet:
+            return
+        counts: dict[str, int] = {}
+        for row in self.rows or []:
+            for key, value in row.flat.items():
+                if isinstance(value, (str, list)) and len(str(value)) > MAX_CELL_LENGTH:
+                    counts[str(key)] = counts.get(str(key), 0) + 1
+        for key, count in counts.items():
+            self._get_console().log(
+                f'[yellow]warning: {count} value(s) of column {escape(key)} '
+                f'exceed the Excel limit of {MAX_CELL_LENGTH} characters '
+                f'per cell and were truncated in {escape(self.target)}[/yellow]'
+            )
 
