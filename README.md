@@ -12,6 +12,8 @@ If your input is already clean and machine-generated, tools like
 or [DuckDB](https://duckdb.org/) will serve you better and faster. TabPro
 does not try to compete with them on throughput or on breadth of features.
 
+日本語版の README は [README.ja.md](https://github.com/akivajp/tabpro/blob/main/README.ja.md) にあります。
+
 ## Installation
 
 ```bash
@@ -191,7 +193,7 @@ tabpro convert [options] <input_file>... --output <output_file>
 | Option | Description |
 |---|---|
 | `--output-file`, `--output`, `-O` | Output file path |
-| `--output-file-filtered-out`, `-f` | Write rows removed by filters here, instead of dropping them |
+| `--output-file-filtered-out`, `--output-filtered-out`, `-f` | Write rows removed by filters here, instead of dropping them |
 | `--config`, `-c` | YAML configuration file |
 | `--do-actions`, `--actions`, `--do` | Actions to apply (see below) |
 | `--pick-columns`, `--pick` | Columns to emit, optionally renamed as `new=old` |
@@ -587,7 +589,7 @@ process:
         optional: true
 
   # Keep only matching rows.
-  # operator: == != =~ not-in empty not-empty
+  # operator: == != > >= < <= =~ not-in empty not-empty
   filter:
     - field: status
       operator: '=='
