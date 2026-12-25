@@ -1,5 +1,6 @@
 import codecs
 import os
+import re
 from typing import Any, Generator, Protocol
 
 from rich.console import Console
@@ -12,6 +13,50 @@ from ...classes.row import Row
 #   utf-8-sig で失敗した場合は日本語環境で多い cp932 (Shift-JIS)、
 #   euc-jp の順に試す。
 FALLBACK_CANDIDATE_ENCODINGS = ['utf-8-sig', 'cp932', 'euc-jp']
+
+# ひらがなと全角カタカナ
+regex_kana = re.compile('[\u3041-\u3096\u30a1-\u30fa]')
+
+def scan_text(
+    input_file: str,
+    encoding: str,
+    pattern: re.Pattern | None = None,
+) -> bool:
+    '''
+    ファイル全体をデコードし、パターンに一致する文字があるかを返す。
+
+    Args:
+        input_file: 検査対象のファイルパス。
+        encoding: デコードに用いるエンコーディング。
+        pattern: 探す文字の正規表現。
+
+    Returns:
+        一致する文字があれば True。
+
+    Raises:
+        UnicodeDecodeError: デコードできなかった場合。
+    '''
+    found = False
+    # NOTE:
+    #   open(text mode) でなくバイナリ読み込み + incremental
+    #   decoder を使うことで、巨大ファイルでもメモリを
+    #   消費せずに検査できる。
+    with open(input_file, 'rb') as f:
+        decoder = codecs.getincrementaldecoder(encoding)()
+        while True:
+            chunk = f.read(65536)
+            text = decoder.decode(chunk, not chunk)
+            if pattern is not None and not found:
+                found = pattern.search(text) is not None
+            if not chunk:
+                return found
+
+def is_euc_jp_with_kana(input_file: str) -> bool:
+    '''EUC-JP として全体を読め、仮名を含むかを判定する。'''
+    try:
+        return scan_text(input_file, 'euc-jp', regex_kana)
+    except UnicodeDecodeError:
+        return False
 
 def detect_text_encoding(
     input_file: str,
@@ -40,20 +85,30 @@ def detect_text_encoding(
     Raises:
         ValueError: どの候補でもデコードできなかった場合。
     '''
+    # NOTE:
+    #   BOM 付きの UTF-16 は、cp932 としても「読めて」しまい、
+    #   壊れた値になるか、1行も無いものとして扱われていた。
+    with open(input_file, 'rb') as f:
+        head = f.read(2)
+    if head in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE):
+        raise ValueError(
+            f'{input_file} looks like UTF-16, which is not detected '
+            f'automatically. Specify it with --encoding utf-16'
+        )
     for encoding in candidates:
         try:
+            scan_text(input_file, encoding)
             # NOTE:
-            #   open(text mode) でなくバイナリ読み込み + incremental
-            #   decoder を使うことで、巨大ファイルでもメモリを
-            #   消費せずに検査できる。
-            with open(input_file, 'rb') as f:
-                decoder = codecs.getincrementaldecoder(encoding)()
-                while True:
-                    chunk = f.read(65536)
-                    if not chunk:
-                        decoder.decode(b'', True)
-                        break
-                    decoder.decode(chunk)
+            #   EUC-JP の文章の多くは、半角カナの並びとして cp932 でも
+            #   読めてしまう。EUC-JP として読むと仮名が現れる場合は、
+            #   EUC-JP の文章とみなす (半角カナの並びの長さが全て偶数で、かつ
+            #   仮名の位置に「､」「･」が来る Shift-JIS のデータだけを取り違える)。
+            if (
+                encoding == 'cp932'
+                and 'euc-jp' in candidates
+                and is_euc_jp_with_kana(input_file)
+            ):
+                encoding = 'euc-jp'
             if (
                 encoding != candidates[0]
                 and not quiet

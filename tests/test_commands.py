@@ -3846,3 +3846,32 @@ def test_excel_writer_reports_values_it_cannot_hold(tmp_path: Path, capsys):
     source.write_text(json.dumps({'a': 'x\x0by'}) + '\n', encoding='utf-8')
     with pytest.raises(ValueError, match='control characters'):
         convert(input_files=[str(source)], output_file=str(tmp_path / 'out.xlsx'))
+
+# --- 文字コードの自動判定 -------------------------------------------------
+
+@pytest.mark.parametrize('encoding, text', [
+    # 回帰テスト: 半角カナの並びとして cp932 でも読める EUC-JP
+    ('euc-jp', 'あいう'),
+    ('euc-jp', 'テスト'),
+    ('cp932', 'ひらがなと漢字'),
+    ('cp932', 'ｶﾌﾞｼｷｶｲｼﾔ'),
+])
+def test_loader_detects_japanese_encodings(tmp_path: Path, encoding: str, text: str):
+    """README のとおり、Shift-JIS と EUC-JP を区別して読めること。"""
+    source = tmp_path / 'in.csv'
+    source.write_bytes(f'id,name\n1,{text}\n'.encode(encoding))
+    rows = [dict(row.items()) for row in Loader(str(source), quiet=True)]
+    assert rows == [{'id': '1', 'name': text}]
+
+@pytest.mark.parametrize('encoding', ['utf-16', 'utf-16-be'])
+def test_loader_asks_for_the_encoding_of_utf16(tmp_path: Path, encoding: str):
+    """回帰テスト: UTF-16 を cp932 として読まず、--encoding を案内すること。"""
+    source = tmp_path / 'in.tsv'
+    text = 'id\tname\r\n1\tあ\r\n'
+    if encoding == 'utf-16-be':
+        text = '\ufeff' + text
+    source.write_bytes(text.encode(encoding))
+    with pytest.raises(ValueError, match='--encoding utf-16'):
+        list(Loader(str(source), quiet=True))
+    rows = [dict(row.items()) for row in Loader(str(source), quiet=True, encoding='utf-16')]
+    assert rows == [{'id': '1', 'name': 'あ'}]
