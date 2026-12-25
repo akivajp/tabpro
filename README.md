@@ -498,15 +498,15 @@ The same holds for `--pick` and the other options that take several values.
 
 | Action | Form | Options | Description |
 |---|---|---|---|
-| `assign` | `assign:t=s` | `default`, `required`, `ignore-empty` | Copy a value |
+| `assign` | `assign:t=s` | `default`, `required`, `ignore-empty` | Copy a value. `required` fails if it is absent or empty; `0` and `false` are values |
 | `assign-constant` | `assign-constant:t=value` | `type` (`str`/`int`/`float`/`bool`) | Set a fixed value |
 | `assign-format` | `assign-format:t={a}-{b}` | — | Build a string from other fields |
 | `assign-id` | `assign-id:t=s` | `context`, `reverse` | Assign sequential integer ids per distinct value |
 | `assign-length` | `assign-length:t=s` | — | Length of the value |
 | `cast` | `cast:t=s` | `as` (`bool`/`int`/`float`/`str`; `bool` accepts `true`/`yes`/`on`/`1` and `false`/`no`/`off`/`0`, and rejects anything else), `required`, `default` (cast per `as`) | Convert the type |
 | `filter` | `filter:field==value` | — | Keep matching rows (`==`, `!=`, `=~`, and the numeric `>`, `>=`, `<`, `<=`) |
-| `filter-empty` | `filter-empty:field` | — | Keep rows where the field is empty or absent |
-| `filter-not-empty` | `filter-not-empty:field` | — | Keep rows where the field has a value |
+| `filter-empty` | `filter-empty:field` | — | Keep rows where the field is absent or empty (null, an empty string or an empty array) |
+| `filter-not-empty` | `filter-not-empty:field` | — | Keep rows where the field has a value; `0` and `false` are values |
 | `join` | `join:t=s` | `delimiter` (default `;`) | Join an array into a string |
 | `omit` | `omit:field` | `purge` | Remove a column; `purge` discards it instead of staging it |
 | `parse` | `parse:t=s` | `as` (`bool`/`json`/`literal`), `required`, `default` | Parse a string into a value |

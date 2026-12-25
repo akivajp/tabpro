@@ -13,6 +13,7 @@ import re
 from .types import (
     FilterConfig,
 )
+from .assign import is_blank
 
 
 def filter_row(
@@ -105,9 +106,14 @@ def check_empty(
     value: Any,
     found: str | None,
 ):
-    if not found:
-        return True
-    return not bool(value)
+    '''
+    値が無いか、空 (null・空文字・空の配列) かを判定する。
+
+    NOTE:
+        真偽値で判定すると、0 や false まで空とみなされ、
+        点数が 0 の行が filter-not-empty で黙って落ちていた。
+    '''
+    return not found or is_blank(value)
 
 def setup_filter_action(
     config: Config,

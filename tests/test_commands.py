@@ -1128,6 +1128,39 @@ def test_filter_regex_with_equals_matches_rows(tmp_path: Path):
     )
     assert [row['id'] for row in read_jsonl(output)] == ['1']
 
+def test_zero_and_false_are_not_empty(tmp_path: Path):
+    '''
+    0 と false の行が空とみなされず、filter-not-empty で残ること。
+
+    回帰テスト: 以前は真偽値で判定しており、点数が 0 の行が黙って落ちていた。
+    '''
+    values = ['0', 'false', '0.0', '1', '""', 'null', '[]']
+    source = write_file(tmp_path / 'in.jsonl', ''.join(
+        f'{{"id": {index}, "x": {value}}}\n' for index, value in enumerate(values)
+    ) + '{"id": 7}\n')
+    for action, expected in [
+        ('filter-not-empty:x', [0, 1, 2, 3]),
+        ('filter-empty:x', [4, 5, 6, 7]),
+    ]:
+        output = tmp_path / 'out.jsonl'
+        convert(input_files=[str(source)], output_file=str(output), list_actions=[action])
+        assert [row['id'] for row in read_jsonl(output)] == expected
+
+@pytest.mark.parametrize('value, accepted', [
+    (0, True), (False, True), ('', False), (None, False), ([], False),
+])
+def test_assign_required_accepts_zero_and_false(value, accepted: bool):
+    '''assign の required が、0 と false を値として受け付けること。'''
+    from tabpro.core.actions.assign import AssignConfig, assign
+
+    row = Row.from_dict({'x': value})
+    config = AssignConfig(target='y', source='x', required=True)
+    if accepted:
+        assert assign(row, config).staging['y'] == value
+    else:
+        with pytest.raises(ValueError, match='not found or empty'):
+            assign(row, config)
+
 # --- CLI アクション文字列の '=' を含む値の分割 --------------------------
 
 def test_filter_value_containing_operator_is_split_at_first_operator():

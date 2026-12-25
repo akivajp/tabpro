@@ -461,15 +461,15 @@ tabpro convert in.csv --do 'cast:score=score:as=int' --do 'filter:score!=0' ...
 
 | アクション | 書き方 | オプション | 説明 |
 |---|---|---|---|
-| `assign` | `assign:t=s` | `default`, `required`, `ignore-empty` | 値を写す |
+| `assign` | `assign:t=s` | `default`, `required`, `ignore-empty` | 値を写す。`required` を付けると、値が無いか空のときにエラーにする。`0` と `false` は値として扱う |
 | `assign-constant` | `assign-constant:t=値` | `type`（`str`/`int`/`float`/`bool`） | 決まった値を入れる |
 | `assign-format` | `assign-format:t={a}-{b}` | — | ほかの項目から文字列を組み立てる |
 | `assign-id` | `assign-id:t=s` | `context`, `reverse` | 値の種類ごとに連番を振る |
 | `assign-length` | `assign-length:t=s` | — | 値の長さ |
 | `cast` | `cast:t=s` | `as`（`bool`/`int`/`float`/`str`）, `required`, `default` | 型を変える。`bool` が受け付けるのは `true`/`yes`/`on`/`1` と `false`/`no`/`off`/`0` だけ。`default` も `as` の型に変える |
 | `filter` | `filter:項目==値` | — | 条件に合う行を残す（`==`、`!=`、`=~`、数の比較の `>`・`>=`・`<`・`<=`） |
-| `filter-empty` | `filter-empty:項目` | — | 項目が空か、無い行を残す |
-| `filter-not-empty` | `filter-not-empty:項目` | — | 項目に値のある行を残す |
+| `filter-empty` | `filter-empty:項目` | — | 項目が無いか、空（null・空文字・空の配列）の行を残す |
+| `filter-not-empty` | `filter-not-empty:項目` | — | 項目に値のある行を残す。`0` と `false` は値として扱う |
 | `join` | `join:t=s` | `delimiter`（既定は `;`） | 配列をつなげて文字列にする |
 | `omit` | `omit:項目` | `purge` | 列を外す。`purge` を付けると、ステージング領域にも残さない |
 | `parse` | `parse:t=s` | `as`（`bool`/`json`/`literal`）, `required`, `default` | 文字列を解釈して値にする |
