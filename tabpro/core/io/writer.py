@@ -78,13 +78,47 @@ class ReplacingFile:
         try:
             self.fobj.close()
             if self.temp_path is not None:
-                if os.path.exists(self.path):
-                    shutil.copymode(self.path, self.temp_path)
-                os.replace(self.temp_path, self.path)
+                if self._copy_attributes():
+                    os.replace(self.temp_path, self.path)
+                else:
+                    self._overwrite()
                 self.temp_path = None
         except BaseException:
             self.discard()
             raise
+
+    def _copy_attributes(self) -> bool:
+        '''
+        置き換える前のファイルのグループ・権限・拡張属性を、一時ファイルへ写す。
+
+        NOTE:
+            写さないと、共有ディレクトリのファイルが自分のグループのものに
+            変わり、ACL (Linux では拡張属性) も消えて、ほかの人が
+            開けなくなる。直接書いていたときは、どちらも保たれていた。
+
+        Returns:
+            写せたか、写すものが無ければ True。
+        '''
+        assert self.temp_path is not None
+        if not os.path.exists(self.path):
+            return True
+        try:
+            status = os.stat(self.path)
+            if hasattr(os, 'chown') and os.stat(self.temp_path).st_gid != status.st_gid:
+                os.chown(self.temp_path, -1, status.st_gid)
+            shutil.copystat(self.path, self.temp_path)
+            # NOTE: 更新日時まで写されるため、書き込んだ時刻に戻す
+            os.utime(self.temp_path)
+        except OSError:
+            return False
+        return True
+
+    def _overwrite(self) -> None:
+        '''置き換えずに、一時ファイルの内容を出力先へ書き写す。'''
+        assert self.temp_path is not None
+        with open(self.temp_path, 'rb') as source, open(self.path, 'wb') as target:
+            shutil.copyfileobj(source, target)
+        os.remove(self.temp_path)
 
     def discard(self) -> None:
         '''書きかけの内容を捨てる。出力先は元のまま残る。'''

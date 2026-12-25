@@ -3715,6 +3715,33 @@ def test_validate_failure_keeps_the_existing_outputs(tmp_path: Path):
         )
     assert valid.read_text(encoding='utf-8') == 'precious'
 
+@pytest.mark.skipif(os.name == 'nt', reason='POSIX のグループを前提とする')
+def test_output_keeps_the_group(tmp_path: Path, csv_file: Path):
+    """回帰テスト: 出力を置き換えても、ファイルのグループが変わらないこと。"""
+    output = tmp_path / 'out.csv'
+    output.write_text('old', encoding='utf-8')
+    others = [gid for gid in os.getgroups() if gid != output.stat().st_gid]
+    if not others:
+        pytest.skip('ほかに属しているグループが無い')
+    os.chown(output, -1, others[0])
+    convert(input_files=[str(csv_file)], output_file=str(output))
+    assert output.stat().st_gid == others[0]
+    assert output.read_text(encoding='utf-8') != 'old'
+
+@pytest.mark.skipif(not hasattr(os, 'setxattr'), reason='Linux の拡張属性を前提とする')
+def test_output_keeps_extended_attributes(tmp_path: Path, csv_file: Path):
+    """回帰テスト: 出力を置き換えても、拡張属性 (ACL も含む) と更新日時が正しいこと。"""
+    output = tmp_path / 'out.csv'
+    output.write_text('old', encoding='utf-8')
+    os.utime(output, (0, 0))
+    try:
+        os.setxattr(output, 'user.tabpro', b'1')
+    except OSError:
+        pytest.skip('拡張属性を使えないファイルシステム')
+    convert(input_files=[str(csv_file)], output_file=str(output))
+    assert os.getxattr(output, 'user.tabpro') == b'1'
+    assert output.stat().st_mtime > 0
+
 @pytest.mark.skipif(os.name == 'nt', reason='POSIX の権限とリンクを前提とする')
 def test_output_keeps_permissions_and_links(tmp_path: Path, csv_file: Path):
     """出力の置き換えが、権限・シンボリックリンク・ハードリンクを保つこと。"""
