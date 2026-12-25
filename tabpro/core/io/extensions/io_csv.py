@@ -55,6 +55,8 @@ def _load_delimited(
     '''
     no_header = kwargs.get('no_header', False)
     quiet = kwargs.get('quiet', False)
+    # NOTE: データの行が無い入力でも、見出しを呼び出し側へ伝える
+    on_columns = kwargs.get('on_columns')
     if progress is None:
         console = Console()
     else:
@@ -94,6 +96,8 @@ def _load_delimited(
             for i, row in enumerate(get_iter(reader)):
                 if i == 0:
                     header = row
+                    if on_columns:
+                        on_columns(header)
                     continue
                 # NOTE:
                 #   ヘッダーと列数が一致しない行は、異常データの可能性が高い。
@@ -152,6 +156,10 @@ class CsvWriter(BaseWriter):
 
     def support_streaming(self):
         return True
+
+    def write_header_only(self, columns: list[str]) -> None:
+        if columns and self.fobj:
+            csv.writer(self.fobj, delimiter=self.delimiter).writerow(columns)
 
     def _write_row(self, row: Row):
         if not self.fobj:

@@ -9,6 +9,8 @@ from typing import (
 
 # 3-rd party modules
 
+from rich.markup import escape
+
 # local
 
 
@@ -149,6 +151,24 @@ def compare(
         #   (以前は、そのような行の追加と削除が報告されなかった)。
         if len(diff_row) > 1 or row1 is None or row2 is None:
             diff_rows.append(diff_row)
+    if compare_keys is not None and ordered_query_values:
+        # NOTE:
+        #   列名を間違えると、どの行にも違いが見つからず、
+        #   「差分 0」という誤った結果になっていた。
+        unfound_keys = [
+            key for key in compare_keys
+            if not any(
+                key in row
+                for dict_key_to_row in list_dict_key_to_row
+                for row in dict_key_to_row.values()
+            )
+        ]
+        if unfound_keys:
+            console.log(
+                f'[yellow]warning: --compare column(s) {escape(str(unfound_keys))} '
+                f'were not found in any row of either file '
+                f'and were not compared.[/yellow]'
+            )
     console.log('# diff rows: ', len(diff_rows))
     if output_path is None:
         if sys.stdout.isatty():

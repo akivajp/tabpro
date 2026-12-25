@@ -57,6 +57,10 @@ class Loader:
         #   len() や複数回の走査が必要な場合のみ keep_rows=True にする。
         self.keep_rows = keep_rows
         self.rows: list[Row] | None = None
+        # NOTE:
+        #   入力の見出し。見出しを持つ形式 (CSV / TSV / Excel) を
+        #   読み始めると設定される。複数のシートでは最初のものを残す。
+        self.columns: list[str] | None = None
         self.progress = progress
         self.fn_load = get_loader(
             self.source,
@@ -107,6 +111,10 @@ class Loader:
             raise ValueError('No rows loaded')
         return len(self.rows)
 
+    def _set_columns(self, columns: list[str]) -> None:
+        if self.columns is None:
+            self.columns = list(columns)
+
     def _yield_data(self):
         if self.rows is not None:
             # NOTE: keep_rows=True で既に読み込み済みの場合は再読み込みしない
@@ -130,6 +138,7 @@ class Loader:
             limit=self.limit,
             sheet=self.sheet,
             all_sheets=self.all_sheets,
+            on_columns=self._set_columns,
         )
         if self.encoding is not None:
             load_kwargs['encoding'] = self.encoding

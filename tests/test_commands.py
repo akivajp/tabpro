@@ -501,6 +501,57 @@ def test_merge_failed_run_does_not_truncate_existing_outputs(tmp_path: Path):
         )
     assert existing.read_text() == 'precious,content\nkeep,me\n'
 
+@pytest.mark.parametrize('options, expected', [
+    ({}, ['id', 'name', 'score', 'note']),
+    ({'list_pick_columns': ['key=id', 'total']}, ['key', 'total']),
+])
+def test_header_is_written_when_every_row_is_filtered_out(
+    csv_file: Path, tmp_path: Path, options: dict, expected: list[str],
+):
+    '''
+    全行が除外されても、CSV と Excel に見出しが書かれること。
+
+    回帰テスト: 以前は見出しの無い 0 バイトの CSV になっていた。
+    '''
+    output = tmp_path / 'out.csv'
+    book = tmp_path / 'out.xlsx'
+    rejected = tmp_path / 'rejected.csv'
+    for path in [output, book]:
+        convert(
+            input_files=[str(csv_file)], output_file=str(path),
+            list_actions=['filter:id==none'], **options,
+        )
+    assert output.read_text(encoding='utf-8') == ','.join(expected) + '\n'
+    # NOTE: 見出しだけの入力を次の段で読んでも、見出しが引き継がれる
+    for source in [output, book]:
+        convert(
+            input_files=[str(source)], output_file=str(tmp_path / 'next.tsv'),
+            output_file_filtered_out=str(rejected),
+        )
+        assert (tmp_path / 'next.tsv').read_text(encoding='utf-8') \
+            == '\t'.join(expected) + '\n'
+    # NOTE: 外れた行の有無をファイルの大きさで調べる使い方のため、空のままにする
+    assert rejected.stat().st_size == 0
+
+def test_header_without_rows_follows_nested_and_omitted_columns(tmp_path: Path):
+    '''行が無いときの見出しが、行があるときの列と一致すること。'''
+    source = write_file(
+        tmp_path / 'in.jsonl', '{"id": 1, "u": {"a": 1, "b": 2}, "memo": "x"}\n',
+    )
+    for options in [
+        {'list_actions': ['omit:memo', 'omit:u.a:purge']},
+        {'list_pick_columns': ['v=u', 'id']},
+    ]:
+        headers = []
+        for extra in [[], ['filter:id==none']]:
+            output = tmp_path / 'out.csv'
+            convert(
+                input_files=[str(source)], output_file=str(output),
+                **{**options, 'list_actions': options.get('list_actions', []) + extra},
+            )
+            headers.append(output.read_text(encoding='utf-8').splitlines()[0])
+        assert headers[0] == headers[1]
+
 def test_writer_error_mentions_path_for_extensionless_output(tmp_path: Path):
     """拡張子の無い出力先でも、どのパスが問題かがメッセージに含まれる。"""
     with pytest.raises(ValueError, match='noext'):
@@ -1127,6 +1178,39 @@ def test_filter_regex_with_equals_matches_rows(tmp_path: Path):
         list_actions=['filter:comment=~^a==b$'],
     )
     assert [row['id'] for row in read_jsonl(output)] == ['1']
+
+def test_zero_and_false_are_not_empty(tmp_path: Path):
+    '''
+    0 と false の行が空とみなされず、filter-not-empty で残ること。
+
+    回帰テスト: 以前は真偽値で判定しており、点数が 0 の行が黙って落ちていた。
+    '''
+    values = ['0', 'false', '0.0', '1', '""', 'null', '[]']
+    source = write_file(tmp_path / 'in.jsonl', ''.join(
+        f'{{"id": {index}, "x": {value}}}\n' for index, value in enumerate(values)
+    ) + '{"id": 7}\n')
+    for action, expected in [
+        ('filter-not-empty:x', [0, 1, 2, 3]),
+        ('filter-empty:x', [4, 5, 6, 7]),
+    ]:
+        output = tmp_path / 'out.jsonl'
+        convert(input_files=[str(source)], output_file=str(output), list_actions=[action])
+        assert [row['id'] for row in read_jsonl(output)] == expected
+
+@pytest.mark.parametrize('value, accepted', [
+    (0, True), (False, True), ('', False), (None, False), ([], False),
+])
+def test_assign_required_accepts_zero_and_false(value, accepted: bool):
+    '''assign の required が、0 と false を値として受け付けること。'''
+    from tabpro.core.actions.assign import AssignConfig, assign
+
+    row = Row.from_dict({'x': value})
+    config = AssignConfig(target='y', source='x', required=True)
+    if accepted:
+        assert assign(row, config).staging['y'] == value
+    else:
+        with pytest.raises(ValueError, match='not found or empty'):
+            assign(row, config)
 
 # --- CLI アクション文字列の '=' を含む値の分割 --------------------------
 
@@ -3201,6 +3285,21 @@ def test_join_field_stringifies_non_string_items():
     join_field(row, JoinConfig(target='joined', source='values'))
     assert row.staging['joined'] == '1;a;2.5'
 
+def test_null_is_not_written_as_none(tmp_path: Path):
+    '''
+    回帰テスト: null が join と assign-format で 'None' と書かれないこと。
+    '''
+    source = write_file(
+        tmp_path / 'in.jsonl', '{"tags": ["x", null, "y"], "a": null, "b": 0}\n',
+    )
+    output = tmp_path / 'out.jsonl'
+    convert(
+        input_files=[str(source)], output_file=str(output),
+        list_actions=['join:tags', 'assign-format:s=<{a}|{b}|{a!s}>'],
+        list_pick_columns=['tags', 's'],
+    )
+    assert read_jsonl(output) == [{'tags': 'x;;y', 's': '<|0|None>'}]
+
 def test_join_field_passes_through_non_list():
     '''join: 非リスト値はそのまま staging に写されること。'''
     from tabpro.core.actions.join_field import join_field
@@ -4105,6 +4204,27 @@ def test_compare_reports_rows_without_compared_columns(tmp_path: Path):
     output = tmp_path / 'out.jsonl'
     compare(str(left), str(right), str(output), query_keys=['id'], compare_keys=['n'])
     assert read_jsonl(output) == [{'-key': '1'}, {'+key': '3'}]
+
+def test_compare_warns_about_unknown_compare_columns(tmp_path: Path, capsys):
+    """
+    回帰テスト: どちらのファイルにも無い列を比べようとしたら警告すること。
+
+    以前は列名を間違えると、警告なしに「差分 0」になっていた。
+    """
+    left = write_file(tmp_path / 'left.csv', 'id,score\n1,10\n')
+    right = write_file(tmp_path / 'right.csv', 'id,score,extra\n1,20,x\n')
+    output = tmp_path / 'out.jsonl'
+    for keys, unfound in [
+        (['scoer', 'score'], "['scoer']"),
+        # NOTE: 片方にだけある列は差分として報告されるため、警告しない
+        (['score', 'extra'], None),
+    ]:
+        compare(str(left), str(right), str(output), query_keys=['id'], compare_keys=keys)
+        captured = capsys.readouterr()
+        merged = ' '.join((captured.out + captured.err).split())
+        assert ('warning: --compare column(s)' in merged) is (unfound is not None)
+        assert unfound is None or unfound in merged
+        assert len(read_jsonl(output)) == 1
 
 def test_sort_numeric_handles_nan_and_huge_integers(tmp_path: Path):
     """回帰テスト: NaN で並びが崩れず、長い整数の大小を区別すること。"""

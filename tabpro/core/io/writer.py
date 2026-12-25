@@ -184,6 +184,16 @@ class BaseWriter:
             for row in rows:
                 self.push_row(row)
 
+    def write_header_only(self, columns: list[str]) -> None:
+        '''
+        1行も書かずに終わる場合に、見出しだけを書く。
+
+        見出しを持たない形式 (JSON など) では何もしない。
+
+        Args:
+            columns: 見出しにする列名。
+        '''
+
     def _get_console(self):
         if self.progress:
             return self.progress.console
