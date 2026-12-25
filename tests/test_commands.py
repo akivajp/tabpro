@@ -4015,3 +4015,48 @@ def test_mask_url_hides_unescaped_passwords(url: str):
     masked = mask_url(url)
     assert 'cret' not in masked
     assert 'host/db' in masked
+
+# --- アクションの境界 -----------------------------------------------------
+
+def test_omit_nested_field_under_null(tmp_path: Path):
+    """回帰テスト: 親が null や文字列の行があっても、omit が落ちないこと。"""
+    source = tmp_path / 'in.jsonl'
+    rows = [{'user': {'name': 'a', 'id': 1}}, {'user': None}, {'user': 'name'}]
+    source.write_text(''.join(json.dumps(r) + '\n' for r in rows), encoding='utf-8')
+    output = tmp_path / 'out.jsonl'
+    convert(
+        input_files=[str(source)], output_file=str(output),
+        list_actions=['omit:user.name'],
+    )
+    assert read_jsonl(output) == [{'user': {'id': 1}}, {'user': None}, {'user': 'name'}]
+
+def test_cast_null_as_str_does_not_write_none_string(tmp_path: Path):
+    """回帰テスト: null の as=str が、文字列 'None' にならないこと。"""
+    source = tmp_path / 'in.jsonl'
+    source.write_text('{"a": null}\n{"a": 1}\n', encoding='utf-8')
+    output = tmp_path / 'out.jsonl'
+    convert(
+        input_files=[str(source)], output_file=str(output),
+        list_actions=['cast:b=a:as=str', 'cast:c=a:as=str,default=x'],
+        list_pick_columns=['b', 'c'],
+    )
+    assert read_jsonl(output) == [{'b': None, 'c': 'x'}, {'b': '1', 'c': '1'}]
+
+def test_assign_format_with_nested_and_numbered_fields(tmp_path: Path):
+    """回帰テスト: ネストした列と番号の列を、書式で使えること。"""
+    output = tmp_path / 'out.jsonl'
+    nested = tmp_path / 'nested.jsonl'
+    nested.write_text('{"user": {"name": "a"}, "n": 3}\n', encoding='utf-8')
+    convert(
+        input_files=[str(nested)], output_file=str(output),
+        list_actions=['assign-format:x={user.name}-{n:03d}-{user.age}'],
+        list_pick_columns=['x'],
+    )
+    assert read_jsonl(output) == [{'x': 'a-003-__user.age__undefined__'}]
+    numbered = tmp_path / 'numbered.csv'
+    numbered.write_text('a,b\n', encoding='utf-8')
+    convert(
+        input_files=[str(numbered)], output_file=str(output), no_header=True,
+        list_actions=['assign-format:x={1}/{0}'], list_pick_columns=['x'],
+    )
+    assert read_jsonl(output) == [{'x': 'b/a'}]

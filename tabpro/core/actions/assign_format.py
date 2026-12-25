@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import string
+
 from .types import (
     AssignFormatConfig,
 )
@@ -16,6 +18,23 @@ from ..constants import (
     INPUT_FIELD,
 )
 
+class FieldFormatter(string.Formatter):
+    '''
+    書式の中の名前を、そのまま列名として扱う Formatter。
+
+    NOTE:
+        str.format は {user.name} を属性の参照、{0} を位置引数と解釈する。
+        そのため、ネストした列や、--no-header で付く番号の列を使うと
+        エラーになっていた。
+    '''
+    def get_field(self, field_name, args, kwargs):
+        if field_name in kwargs:
+            return kwargs[field_name], field_name
+        try:
+            return super().get_field(field_name, args, kwargs)
+        except (AttributeError, IndexError, KeyError, TypeError):
+            return f'__{field_name}__undefined__', field_name
+
 def assign_format(
     row: Row,
     config: AssignFormatConfig,
@@ -31,14 +50,7 @@ def assign_format(
                 rest = key[len(prefix):]
                 params[rest] = value
     params.update(row.flat)
-    formatted = None
-    while formatted is None:
-        try:
-            formatted = template.format(**params)
-        except KeyError as e:
-            key = e.args[0]
-            params[key] = f'__{key}__undefined__'
-    row.staging[config.target] = formatted
+    row.staging[config.target] = FieldFormatter().vformat(template, (), params)
     return row
 
 def setup_assign_format_action(

@@ -30,6 +30,14 @@ def cast(
         if config.assign_default:
             row.staging[config.target] = config.default_value
         return row
+    if value is None and config.as_type == 'str':
+        # NOTE:
+        #   空のセルや null を str() に通すと、文字列 'None' という
+        #   値が作られてしまう。値が無いままにする。
+        row.staging[config.target] = (
+            config.default_value if config.assign_default else None
+        )
+        return row
     if config.as_type == 'bool':
         # NOTE:
         #   bool() に文字列を通すと非空文字列は常に True になるため

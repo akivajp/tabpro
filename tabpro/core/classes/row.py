@@ -141,7 +141,7 @@ class Row(Mapping):
         last_nested = self.nested
         keys = key.split('.')
         for part in keys[:-1]:
-            if part not in last_nested:
+            if not isinstance(last_nested, dict) or part not in last_nested:
                 return None, False
             last_nested = last_nested[part]
         # NOTE:
@@ -156,7 +156,8 @@ class Row(Mapping):
         # NOTE:
         #   葉のキーが存在しない場合も found=True を返していたため、
         #   見つからなかった場合の判定をここで行う。
-        if keys[-1] not in last_nested:
+        # NOTE: 途中の値が null や文字列の行では、辿れる子が無い
+        if not isinstance(last_nested, dict) or keys[-1] not in last_nested:
             return None, False
         return last_nested.pop(keys[-1]), True
 
