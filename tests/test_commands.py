@@ -3875,3 +3875,43 @@ def test_loader_asks_for_the_encoding_of_utf16(tmp_path: Path, encoding: str):
         list(Loader(str(source), quiet=True))
     rows = [dict(row.items()) for row in Loader(str(source), quiet=True, encoding='utf-16')]
     assert rows == [{'id': '1', 'name': 'あ'}]
+
+# --- 入力の境界 -----------------------------------------------------------
+
+def test_csv_reads_very_long_fields(tmp_path: Path):
+    """回帰テスト: 131072 文字を超える値を持つ CSV を読めること。"""
+    source = tmp_path / 'in.csv'
+    source.write_text('id,text\n1,' + 'x' * 200000 + '\n', encoding='utf-8')
+    rows = list(Loader(str(source), quiet=True))
+    assert len(rows[0]['text']) == 200000
+
+def test_jsonl_limit_does_not_count_blank_lines(tmp_path: Path):
+    """回帰テスト: --limit が、読み飛ばす空行を行数に含めないこと。"""
+    source = tmp_path / 'in.jsonl'
+    source.write_text('\n\n{"a": 1}\n\n{"a": 2}\n{"a": 3}\n', encoding='utf-8')
+    rows = list(Loader(str(source), quiet=True, limit=2))
+    assert [row['a'] for row in rows] == [1, 2]
+
+@pytest.mark.parametrize('name, content, message', [
+    ('in.jsonl', '{"a": 1}\n[1]\n', 'line 2 of'),
+    ('in.jsonl', '{"a": 1}\n{"a" 1}\n', 'in.jsonl: line 2 column 6'),
+    ('in.json', '[{"a": 1}, 2]', 'item 2 of'),
+])
+def test_json_errors_say_where_the_problem_is(
+    tmp_path: Path, name: str, content: str, message: str,
+):
+    """回帰テスト: 行として読めない JSON を、場所を示すエラーにすること。"""
+    source = tmp_path / name
+    source.write_text(content, encoding='utf-8')
+    with pytest.raises(ValueError, match=message):
+        list(Loader(str(source), quiet=True))
+
+def test_uppercase_extensions_are_accepted(tmp_path: Path):
+    """回帰テスト: 大文字の拡張子でも読み書きできること。"""
+    source = tmp_path / 'IN.CSV'
+    source.write_text('a\n1\n', encoding='utf-8')
+    for name in ['B.XLSX', 'C.TSV', 'D.JSON', 'E.JSONL']:
+        output = tmp_path / name
+        convert(input_files=[str(source)], output_file=str(output))
+        source = output
+    assert read_jsonl(source) == [{'a': '1'}]

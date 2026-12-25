@@ -16,7 +16,10 @@ from ... progress import (
     Progress,
 )
 
-from . io_json import loads_json
+from . io_json import (
+    loads_json,
+    raise_if_not_object,
+)
 
 @register_loader('.jsonl')
 def load_jsonl(
@@ -69,12 +72,23 @@ def load_jsonl(
         #   スキップして続行し、行番号を記録して読み込み完了後に警告する。
         list_skipped_blank_line_indices: list[int] = []
         for i, line in enumerate(f):
-            if limit and i >= limit:
+            # NOTE: 空行は行数に含めない (--limit は読み込む行の数であるため)
+            if limit and i - len(list_skipped_blank_line_indices) >= limit:
                 break
             if not line.strip():
                 list_skipped_blank_line_indices.append(i + 1)
                 continue
-            row = loads_json(line)
+            try:
+                row = loads_json(line)
+            except json.JSONDecodeError as e:
+                # NOTE:
+                #   1行ずつ解釈しているため、元のメッセージの行番号は
+                #   ファイルの行番号ではない。前の行の数だけ改行を補い、
+                #   ファイルの中での場所が示されるようにする。
+                raise json.JSONDecodeError(
+                    f'{e.msg} in {input_file}', '\n' * i + e.doc, i + e.pos,
+                ) from e
+            raise_if_not_object(row, f'line {i + 1} of {input_file}')
             if not quiet:
                 progress.update(count_task_id, advance=1)
             yield Row.from_dict(row)

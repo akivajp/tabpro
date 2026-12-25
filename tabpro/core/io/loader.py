@@ -61,12 +61,12 @@ class Loader:
         self.fn_load = get_loader(
             self.source,
         )
-        self.extension = os.path.splitext(self.source)[1]
+        self.extension = os.path.splitext(self.source)[1].lower()
         # NOTE:
         #   --sheet / --all-sheets は Excel 専用オプション。
         #   非 Excel 入力に対しては黙って読み捨てられていたため、
         #   タイポや指定間違いに気づけるように警告する。
-        if (sheet or all_sheets) and self.extension.lower() not in ('.xls', '.xlsx'):
+        if (sheet or all_sheets) and self.extension not in ('.xls', '.xlsx'):
             self._warn_sheet_option_ignored()
 
     def _warn_sheet_option_ignored(self):

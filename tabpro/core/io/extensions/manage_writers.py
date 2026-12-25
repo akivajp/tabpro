@@ -30,7 +30,7 @@ def register_writer(
 def check_writer(
     output_file: str,
 ):
-    ext = os.path.splitext(output_file)[1]
+    ext = os.path.splitext(output_file)[1].lower()
     if ext not in dict_writers:
         # NOTE:
         #   読み込めるのに書き出せない形式 (.xls など) は、

@@ -143,7 +143,8 @@ def register_loader(
 def get_loader(
     input_file: str,
 ):
-    ext = os.path.splitext(input_file)[1]
+    # NOTE: DATA.CSV のような大文字の拡張子も受け付ける
+    ext = os.path.splitext(input_file)[1].lower()
     if ext not in dict_loaders:
         raise ValueError(f'Unsupported file type: {ext}')
     loader = dict_loaders[ext]

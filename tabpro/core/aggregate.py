@@ -330,7 +330,7 @@ def aggregate(
     console = progress.console
     console.log('input_files: ', input_files)
     if output_file:
-        ext = os.path.splitext(output_file)[1]
+        ext = os.path.splitext(output_file)[1].lower()
         if ext not in ['.json']:
             raise ValueError(f'Unsupported output file extension: {ext}')
     aggregated = OrderedDict()

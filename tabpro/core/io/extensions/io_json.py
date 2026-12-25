@@ -116,6 +116,25 @@ def loads_json(
         logger.debug('recovering malformed json by escaping backslashes')
         return json.loads(repaired)
 
+def raise_if_not_object(
+    value: Any,
+    where: str,
+) -> None:
+    '''
+    1行分のデータがオブジェクトでなければ、場所を示すエラーにする。
+
+    Args:
+        value: 読み込んだ値。
+        where: エラーに示す場所。
+
+    Raises:
+        ValueError: オブジェクトでない場合。
+    '''
+    if not isinstance(value, dict):
+        raise ValueError(
+            f'expected a JSON object, got {type(value).__name__}: {where}'
+        )
+
 @register_loader('.json')
 def load_json(
     input_file: str,
@@ -149,7 +168,8 @@ def load_json(
             f'{input_file}. Wrap the object in a JSON array [...] '
             f'or use JSON Lines.'
         )
-    for row in data:
+    for index, row in enumerate(data):
+        raise_if_not_object(row, f'item {index + 1} of {input_file}')
         yield Row.from_dict(row)
 
 @register_writer('.json')

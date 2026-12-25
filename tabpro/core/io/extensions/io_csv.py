@@ -23,6 +23,17 @@ from ... progress import (
     track,
 )
 
+def raise_field_size_limit():
+    '''
+    csv モジュールの、1つの値の長さの上限 (既定で 131072 文字) を引き上げる。
+
+    長い本文を持つ表を読めずに落ちていたため。
+    '''
+    # NOTE: C の long に収まる値しか渡せず、Windows では 32 ビットである
+    limit = 2 ** 31 - 1
+    if csv.field_size_limit() < limit:
+        csv.field_size_limit(limit)
+
 def _load_delimited(
     input_file: str,
     delimiter: str,
@@ -69,6 +80,7 @@ def _load_delimited(
     #   csv モジュールの仕様上、ファイルは newline='' で開く必要がある。
     #   これを怠ると、引用符で囲まれたフィールド内の改行が壊れる。
     #   また、以前はファイルを開いたまま閉じていなかった。
+    raise_field_size_limit()
     with open(input_file, 'r', encoding=encoding, newline='') as f:
         reader = csv.reader(f, delimiter=delimiter)
         if no_header:
