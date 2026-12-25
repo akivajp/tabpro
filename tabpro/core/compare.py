@@ -80,7 +80,11 @@ def compare(
     set_query_values = set()
     if output_path:
         check_writer(output_path)
-    loaders = [get_loader(path, limit=limit, encoding=encoding) for path in [path1, path2]]
+    # NOTE: progress を渡さないと、読み込みのメッセージが標準出力に出る
+    loaders = [
+        get_loader(path, progress=progress, limit=limit, encoding=encoding)
+        for path in [path1, path2]
+    ]
     for loader_index, loader in enumerate(loaders):
         console.log('loading file: ', [path1, path2][loader_index])
         dict_key_to_row = list_dict_key_to_row[loader_index] = {}

@@ -1572,6 +1572,15 @@ def test_merge_keeps_zero_padded_keys_distinct(tmp_path: Path):
             keys=['id'],
         )
 
+def test_compare_prints_nothing_to_standard_output(csv_file: Path, tmp_path: Path):
+    '''回帰テスト: compare の読み込みのメッセージが標準出力に出ないこと。'''
+    completed = run_tabpro(
+        'compare', csv_file.name, csv_file.name,
+        '--query', 'id', '--output', 'diff.csv', cwd=tmp_path,
+    )
+    assert completed.stdout == ''
+    assert 'Loading CSV data' in completed.stderr
+
 def test_compare_matches_keys_across_types(tmp_path: Path):
     '''compare でも数値キーと文字列キーが照合できる。'''
     source = write_file(tmp_path / 'old.jsonl', '{"id": 1, "score": "10"}\n')
