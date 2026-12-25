@@ -8,6 +8,7 @@
 
 import argparse
 import csv
+import errno
 import json
 import os
 import shutil
@@ -3765,6 +3766,25 @@ def test_output_keeps_permissions_and_links(tmp_path: Path, csv_file: Path):
         with pytest.raises(PermissionError):
             convert(input_files=[str(csv_file)], output_file=str(real))
         assert len(read_jsonl(real)) == 1
+
+def test_output_that_cannot_be_replaced_is_overwritten(
+    tmp_path: Path, csv_file: Path, monkeypatch,
+):
+    """
+    回帰テスト: 置き換えられない出力先には、直接書き込むこと。
+
+    コンテナにファイル単位でマウントされた出力先は、置き換えると EBUSY になる。
+    """
+    output = tmp_path / 'out.jsonl'
+    output.write_text('old', encoding='utf-8')
+    inode = output.stat().st_ino
+    def refuse(source, target):
+        raise OSError(errno.EBUSY, os.strerror(errno.EBUSY), str(source), None, str(target))
+    monkeypatch.setattr(os, 'replace', refuse)
+    convert(input_files=[str(csv_file)], output_file=str(output))
+    assert len(read_jsonl(output)) == 3
+    assert output.stat().st_ino == inode
+    assert leftover_files(tmp_path) == []
 
 def test_convert_streams_filtered_out_rows(tmp_path: Path, monkeypatch):
     """回帰テスト: 除外行を溜め込まず、読みながら書き出すこと。"""

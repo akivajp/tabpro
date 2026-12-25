@@ -78,9 +78,7 @@ class ReplacingFile:
         try:
             self.fobj.close()
             if self.temp_path is not None:
-                if self._copy_attributes():
-                    os.replace(self.temp_path, self.path)
-                else:
+                if not (self._copy_attributes() and self._replace()):
                     self._overwrite()
                 self.temp_path = None
         except BaseException:
@@ -110,6 +108,19 @@ class ReplacingFile:
             # NOTE: 更新日時まで写されるため、書き込んだ時刻に戻す
             os.utime(self.temp_path)
         except OSError:
+            return False
+        return True
+
+    def _replace(self) -> bool:
+        '''出力先を一時ファイルで置き換え、できたかどうかを返す。'''
+        assert self.temp_path is not None
+        try:
+            os.replace(self.temp_path, self.path)
+        except OSError:
+            # NOTE:
+            #   コンテナにファイル単位でマウントされた出力先は、書き込めるが
+            #   置き換えられない (EBUSY)。書き込めない場合は、続く
+            #   _overwrite() が本来のエラーを伝える。
             return False
         return True
 
