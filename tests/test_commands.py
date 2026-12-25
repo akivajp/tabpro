@@ -3909,17 +3909,34 @@ def test_loader_detects_japanese_encodings(tmp_path: Path, encoding: str, text: 
     assert rows == [{'id': '1', 'name': text}]
 
 @pytest.mark.parametrize('encoding', ['utf-16', 'utf-16-be'])
-def test_loader_asks_for_the_encoding_of_utf16(tmp_path: Path, encoding: str):
-    """回帰テスト: UTF-16 を cp932 として読まず、--encoding を案内すること。"""
+def test_loader_detects_utf16_with_bom(tmp_path: Path, encoding: str):
+    """回帰テスト: BOM 付きの UTF-16 を cp932 として読まず、自動で判定すること。"""
     source = tmp_path / 'in.tsv'
     text = 'id\tname\r\n1\tあ\r\n'
     if encoding == 'utf-16-be':
         text = '\ufeff' + text
     source.write_bytes(text.encode(encoding))
-    with pytest.raises(ValueError, match='--encoding utf-16'):
+    for options in [{}, {'encoding': 'utf-16'}]:
+        rows = [dict(row.items()) for row in Loader(str(source), quiet=True, **options)]
+        assert rows == [{'id': '1', 'name': 'あ'}]
+    for name, text in [('in.jsonl', '{"a": "あ"}\r\n'), ('in.json', '[{"a": "あ"}]')]:
+        source = tmp_path / name
+        source.write_bytes(('\ufeff' + text).encode('utf-16-le'))
+        for quiet in [True, False]:
+            assert [row['a'] for row in Loader(str(source), quiet=quiet)] == ['あ']
+
+@pytest.mark.parametrize('content, message', [
+    ('\ufeffid\n1\n'.encode('utf-16-le') + b'x', 'starts like UTF-16'),
+    ('\ufeffid\n1\n'.encode('utf-32-le'), '--encoding utf-32'),
+])
+def test_loader_does_not_misread_other_files_as_utf16(
+    tmp_path: Path, content: bytes, message: str,
+):
+    """途中で切れた UTF-16 と UTF-32 は、読まずに理由を示すこと。"""
+    source = tmp_path / 'in.csv'
+    source.write_bytes(content)
+    with pytest.raises(ValueError, match=message):
         list(Loader(str(source), quiet=True))
-    rows = [dict(row.items()) for row in Loader(str(source), quiet=True, encoding='utf-16')]
-    assert rows == [{'id': '1', 'name': 'あ'}]
 
 # --- ドットを含む列名 -----------------------------------------------------
 

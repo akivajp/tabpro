@@ -88,13 +88,25 @@ def detect_text_encoding(
     # NOTE:
     #   BOM 付きの UTF-16 は、cp932 としても「読めて」しまい、
     #   壊れた値になるか、1行も無いものとして扱われていた。
+    #   BOM があれば確実に見分けられるので、そのまま UTF-16 として読む。
+    #   UTF-32 (LE) の BOM は、UTF-16 (LE) の BOM で始まる。
     with open(input_file, 'rb') as f:
-        head = f.read(2)
-    if head in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE):
+        head = f.read(4)
+    if head == codecs.BOM_UTF32_LE:
         raise ValueError(
-            f'{input_file} looks like UTF-16, which is not detected '
-            f'automatically. Specify it with --encoding utf-16'
+            f'{input_file} looks like UTF-32, which is not detected '
+            f'automatically. Specify it with --encoding utf-32'
         )
+    if head.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        try:
+            scan_text(input_file, 'utf-16')
+        except UnicodeDecodeError as e:
+            raise ValueError(
+                f'{input_file} starts like UTF-16, but could not be '
+                f'decoded as such ({e.reason}). If you know the encoding, '
+                f'specify it with --encoding'
+            ) from e
+        return 'utf-16'
     for encoding in candidates:
         try:
             scan_text(input_file, encoding)
