@@ -1,4 +1,5 @@
 from typing import (
+    IO,
     Generator,
 )
 
@@ -7,6 +8,9 @@ import csv
 from collections import OrderedDict
 
 from rich.console import Console
+from rich.markup import escape
+
+from rich.text import Text
 
 from . manage_loaders import (
     Row,
@@ -83,16 +87,28 @@ def _load_delimited(
     raise_field_size_limit()
     with open(input_file, 'r', encoding=encoding, newline='') as f:
         reader = csv.reader(f, delimiter=delimiter)
+        # NOTE:
+        #   空行 (末尾の空行を含む) はデータを運ばないため、JSONL と同じく
+        #   読み飛ばして、読み終えた後に行番号を警告する。以前は列数が
+        #   合わない行とみなされ、変換全体が止まっていた。
+        #   空白やカンマだけの行は、空行とはみなさない。
+        skipped_lines: list[int] = []
         if no_header:
-            for i, row in enumerate(get_iter(reader)):
+            for row in get_iter(reader):
+                if not row:
+                    skipped_lines.append(reader.line_num)
+                    continue
                 d = OrderedDict()
                 for j, field in enumerate(row):
                     d[f'{j}'] = field
                 yield Row.from_dict(d)
         else:
-            header: list[str] = []
+            header: list[str] | None = None
             for i, row in enumerate(get_iter(reader)):
-                if i == 0:
+                if not row:
+                    skipped_lines.append(reader.line_num)
+                    continue
+                if header is None:
                     header = row
                     continue
                 # NOTE:
@@ -110,6 +126,14 @@ def _load_delimited(
                 for j, field in enumerate(row):
                     d[header[j]] = field
                 yield Row.from_dict(d)
+        if skipped_lines and not quiet:
+            detail = ''
+            if len(skipped_lines) <= 10:
+                detail = f' (line {", ".join(map(str, skipped_lines))})'
+            console.log(
+                f'[yellow]warning: {len(skipped_lines)} blank line(s) '
+                f'were skipped in {escape(input_file)}{detail}[/yellow]'
+            )
 
 @register_loader('.csv')
 def load_csv(
@@ -145,6 +169,9 @@ class CsvWriter(BaseWriter):
         **kwargs,
     ):
         self.writer: csv.DictWriter | None = None
+        self.columns: list[str] = []
+        self.known_columns: set[str] = set()
+        self.num_first_columns: int = 0
         super().__init__(
             output_file,
             **kwargs,
@@ -159,13 +186,74 @@ class CsvWriter(BaseWriter):
             assert self.fobj is not None
         if self.writer is None:
             # NOTE: 最初の行を取得するまでヘッダーを決定できない
+            self._add_columns(row.flat.keys())
+            self.num_first_columns = len(self.columns)
             self.writer = csv.DictWriter(
                 self.fobj,
-                fieldnames=row.flat.keys(),
+                fieldnames=self.columns,
                 delimiter=self.delimiter,
             )
             self.writer.writeheader()
+        elif not self.known_columns.issuperset(row.flat):
+            # NOTE:
+            #   最初の行に無い列は、見出しの末尾に足す。行を溜めずに
+            #   書くため、見出しは全ての行を書いた後に直す (_finish)。
+            #   出力先に直接書いている場合は、書き直せないのでエラーにする。
+            if self.output is None or self.output.temp_path is None:
+                raise ValueError(
+                    f'column(s) {sorted(set(row.flat) - self.known_columns)} '
+                    f'are not in the first row, and the header of '
+                    f'{self.target} cannot be changed after it is written'
+                )
+            self._add_columns(row.flat.keys())
         self.writer.writerow(row.flat)
+
+    def _add_columns(self, columns) -> None:
+        # NOTE: DictWriter と共有しているリストなので、作り直さずに足す
+        self.columns.extend(
+            column for column in columns if column not in self.known_columns
+        )
+        self.known_columns.update(columns)
+
+    def _get_column_rank(self, column: str) -> int:
+        order = self.column_order or []
+        for index, ordered in enumerate(order):
+            if column == ordered or column.startswith(f'{ordered}.'):
+                return index
+        return len(order)
+
+    def _finish(self) -> None:
+        added = self.columns[self.num_first_columns:]
+        if not added or self.output is None:
+            return
+        # NOTE:
+        #   書き出した行は、その時点の列までしか持たない。1行ずつ読み直して、
+        #   足りない列を空で補う。行をメモリに溜めることはない。
+        ordered = sorted(self.columns, key=self._get_column_rank)
+        positions = [self.columns.index(column) for column in ordered]
+        def copy(source: IO, target: IO) -> None:
+            raise_field_size_limit()
+            writer = csv.writer(target, delimiter=self.delimiter)
+            writer.writerow(ordered)
+            reader = csv.reader(source, delimiter=self.delimiter)
+            next(reader)
+            for fields in reader:
+                writer.writerow([
+                    fields[position] if position < len(fields) else ''
+                    for position in positions
+                ])
+        self.output.rewrite(copy)
+        # NOTE: --pick で指定した列は、あることが分かっているので警告しない
+        unexpected = [
+            column for column in added
+            if self._get_column_rank(column) == len(self.column_order or [])
+        ]
+        if unexpected and not self.quiet:
+            self._get_console().log(Text(
+                f'warning: column(s) {unexpected} were not in the first row '
+                f'and were added to the end of the header of {self.target}',
+                style='yellow',
+            ))
 
     def _write_all_rows(self):
         if self.rows:

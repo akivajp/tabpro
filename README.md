@@ -41,6 +41,9 @@ of naming the output file:
 tabpro convert annotations.xlsx --output delivery.jsonl
 ```
 
+Blank lines in CSV, TSV and JSON Lines files are skipped, with a warning that
+gives their line numbers. They are not counted as rows.
+
 Excel cells are read as text so that dates and long numbers are not silently
 reinterpreted. `.xls` can be read but not written, because no maintained
 library still writes the legacy format; write `.xlsx` instead.
@@ -57,7 +60,13 @@ warning: book.xlsx has 3 sheets; reading only 'first' and skipping
 order, recording which sheet each row came from in the staging area. Both are
 accepted by `convert`, `aggregate` and `validate`. Nested JSON values are flattened to dot-separated columns when
 written to CSV/TSV/Excel (`user.name`), and rebuilt into nested objects when
-written back to JSON/JSON Lines.
+written back to JSON/JSON Lines. A dot at the start or the end of a column name,
+or next to another dot, does not nest: `No.` and `.NET` stay as they are.
+
+Rows need not all have the same columns, whether they come from JSON or from
+several input files. In a CSV or TSV output, columns missing from the first row
+are added to the end of the header, with a warning, and rows without them get an
+empty value. With `--pick`, the columns keep the order given there.
 
 ## Reading from a database
 
@@ -204,7 +213,7 @@ tabpro convert [options] <input_file>... --output <output_file>
 | `--all-sheets` | Read every visible sheet of an Excel workbook |
 | `--output-debug` | Keep the staging area in the output |
 | `--limit` | Load only the first N rows of each input file |
-| `--encoding` | Text encoding of CSV/TSV/JSON/JSONL input (default: auto-detected among UTF-8 (BOM tolerated), Shift-JIS and EUC-JP; an explicit value is used strictly) |
+| `--encoding` | Text encoding of CSV/TSV/JSON/JSONL input (default: auto-detected among UTF-8 (BOM tolerated), UTF-16 with a BOM, Shift-JIS and EUC-JP; an explicit value is used strictly) |
 | `--no-warnings`, `--no-warn` | Suppress warnings (config file issues, `--ignore` entries that matched no row, `--pick` columns that matched no row) |
 
 
@@ -235,7 +244,7 @@ overwrites the corresponding field of the matching base row.
 | `--allow-duplicate-modification-keys` | Permit duplicate keys in the correction files |
 | `--merge-staging`, `--use-staging` | Carry the staging area across the merge |
 | `--limit` | Load only the first N rows of each input file (applies to both sides) |
-| `--encoding` | Text encoding of CSV/TSV/JSON/JSONL input (default: auto-detected among UTF-8 (BOM tolerated), Shift-JIS and EUC-JP; an explicit value is used strictly) |
+| `--encoding` | Text encoding of CSV/TSV/JSON/JSONL input (default: auto-detected among UTF-8 (BOM tolerated), UTF-16 with a BOM, Shift-JIS and EUC-JP; an explicit value is used strictly) |
 
 > **`--merge-staging` replaces the whole staging area.** The staging
 > subtree of a correction row overwrites the base row's staging as a
@@ -275,7 +284,7 @@ hold something unexpected.
 | `--show-count-max-length`, `-L` | Truncate displayed values to this length (default 100) |
 | `--compare-columns`, `--compare` | Compare the column sets of the input files against each other |
 | `--limit` | Load only the first N rows of each input file |
-| `--encoding` | Text encoding of CSV/TSV/JSON/JSONL input (default: auto-detected among UTF-8 (BOM tolerated), Shift-JIS and EUC-JP; an explicit value is used strictly) |
+| `--encoding` | Text encoding of CSV/TSV/JSON/JSONL input (default: auto-detected among UTF-8 (BOM tolerated), UTF-16 with a BOM, Shift-JIS and EUC-JP; an explicit value is used strictly) |
 | `--no-warnings`, `--no-warn` | Suppress warnings (`--keys-to-*` columns that matched no input column) |
 
 
@@ -333,7 +342,7 @@ has to report that the data did not meet the spec.
 | `--output-invalid`, `--invalid` | Rows that do not, each annotated with why |
 | `--report` | The list of violations, one row each |
 | `--limit` | Load only the first N rows of each input file |
-| `--encoding` | Text encoding of CSV/TSV/JSON/JSONL input (default: auto-detected among UTF-8 (BOM tolerated), Shift-JIS and EUC-JP; an explicit value is used strictly) |
+| `--encoding` | Text encoding of CSV/TSV/JSON/JSONL input (default: auto-detected among UTF-8 (BOM tolerated), UTF-16 with a BOM, Shift-JIS and EUC-JP; an explicit value is used strictly) |
 | `--no-warnings`, `--no-warn` | Suppress warnings (unknown keys in the schema file) |
 
 
@@ -445,7 +454,7 @@ tabpro sort [options] <input_file>... --sort-keys <key>... --output <output_file
 | `--reverse`, `-R` | Descending order |
 | `--numeric`, `-N` | Sort numeric values in numeric order |
 | `--limit` | Load only the first N rows of each input file |
-| `--encoding` | Text encoding of CSV/TSV/JSON/JSONL input (default: auto-detected among UTF-8 (BOM tolerated), Shift-JIS and EUC-JP; an explicit value is used strictly) |
+| `--encoding` | Text encoding of CSV/TSV/JSON/JSONL input (default: auto-detected among UTF-8 (BOM tolerated), UTF-16 with a BOM, Shift-JIS and EUC-JP; an explicit value is used strictly) |
 
 
 Values are compared as they are read, so numeric columns coming from CSV
@@ -471,7 +480,7 @@ with `+`.
 | `--compare-keys`, `--compare`, `-C` | Columns to compare (default: all) |
 | `--output-path`, `--output`, `-O` | Output file path |
 | `--limit` | Load only the first N rows of each input file (applies to both files) |
-| `--encoding` | Text encoding of CSV/TSV/JSON/JSONL input (default: auto-detected among UTF-8 (BOM tolerated), Shift-JIS and EUC-JP; an explicit value is used strictly) |
+| `--encoding` | Text encoding of CSV/TSV/JSON/JSONL input (default: auto-detected among UTF-8 (BOM tolerated), UTF-16 with a BOM, Shift-JIS and EUC-JP; an explicit value is used strictly) |
 
 ## Actions
 
@@ -645,8 +654,9 @@ process:
   timestamp is therefore indistinguishable from a date-only cell; no
   conversion is attempted, so the value is delivered exactly as read.
 - **Text encoding is auto-detected**, but only among UTF-8 (BOM tolerated),
-  Shift-JIS (`cp932`) and EUC-JP. A file that decodes as none of them fails
-  with an error that asks for an explicit `--encoding`, and so does UTF-16. When `--encoding` is
+  UTF-16 with a BOM, Shift-JIS (`cp932`) and EUC-JP. A file that decodes as none
+  of them fails with an error that asks for an explicit `--encoding`. UTF-16
+  without a BOM is not recognized and needs `--encoding`. When `--encoding` is
   given, it is used strictly: no fallback, a wrong value stays an error.
 - **Excel cells cannot hold everything.** Integers of more than 15 digits are
   written as text, because an Excel number would change their last digits. Text

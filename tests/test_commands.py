@@ -758,17 +758,61 @@ def test_validate_no_warnings_option_silences_schema_key_warning(
     captured = capsys.readouterr()
     assert 'unknown key(s)' not in (captured.out + captured.err)
 
+def test_ragged_jsonl_is_written_to_csv(tmp_path: Path, capsys):
+    """
+    回帰テスト: 行ごとに列が違うデータを CSV に書けること。
+
+    以前は、最初の行に無い列が現れるとエラーになっていた。
+    """
+    source = write_file(
+        tmp_path / 'ragged.jsonl',
+        '{"id": 1, "note": "a\\r\\nb,\\"c\\""}\n{"mail": "x", "id": 2}\n'
+        '{"id": 3, "u": {"k": "\\r"}, "mail": null}\n',
+    )
+    output = tmp_path / 'out.csv'
+    convert(input_files=[str(source)], output_file=str(output))
+    with open(output, encoding='utf-8', newline='') as f:
+        assert list(csv.reader(f)) == [
+            ['id', 'note', 'mail', 'u.k'],
+            ['1', 'a\r\nb,"c"', '', ''],
+            ['2', '', 'x', ''],
+            ['3', '', '', '\r'],
+        ]
+    captured = capsys.readouterr()
+    # NOTE: 行末に付くファイル名が文の途中に混ざるため、折り返されない部分で調べる
+    assert "warning: column(s) ['mail', 'u.k']" in captured.out + captured.err
+    assert sorted(path.name for path in tmp_path.iterdir()) == ['out.csv', 'ragged.jsonl']
+    # NOTE: --pick があれば、その順に並べ、警告しない
+    convert(
+        input_files=[str(source)], output_file=str(output),
+        list_pick_columns=['mail', 'user=u', 'id'],
+    )
+    assert output.read_text(encoding='utf-8') == 'mail,user.k,id\n,,1\nx,,2\n,"\n",3\n'
+    captured = capsys.readouterr()
+    assert 'warning: column(s)' not in (captured.out + captured.err)
+
+def test_merge_can_add_a_column_to_a_later_row(tmp_path: Path):
+    """回帰テスト: 修正で足した列が2行目以降だけにあっても、CSV に書けること。"""
+    base = write_file(tmp_path / 'base.csv', 'id,name\n1,a\n2,b\n')
+    new = write_file(tmp_path / 'new.csv', 'id,memo\n2,x\n')
+    output = tmp_path / 'out.csv'
+    merge(
+        previous_files=[str(base)], modification_files=[str(new)], keys=['id'],
+        output_base_data_file=str(output),
+    )
+    rows = read_csv(output)
+    assert [(row['id'], row['memo']) for row in rows] == [('1', ''), ('2', 'x')]
+
 def test_ragged_jsonl_csv_error_mentions_row_origin(tmp_path: Path):
     """
-    列が揃っていない JSONL を CSV に書き出すと行の出自が表示される。
+    見出しを後から直せない出力先では、行の出自を示してエラーにする。
 
-    以前は csv.DictWriter の素のメッセージ
-    ("dict contains fields not in fieldnames: ...") だけで、
-    どのファイルの何行目かが分からなかった。
+    ハードリンクのある出力先には直接書き込むため、見出しを直せない。
     """
     source = tmp_path / 'ragged.jsonl'
     source.write_text('{"id": 1, "name": "alice"}\n{"id": 2, "mail": "x"}\n')
-    output = tmp_path / 'out.csv'
+    output = write_file(tmp_path / 'out.csv', '')
+    os.link(output, tmp_path / 'link.csv')
     with pytest.raises(ValueError, match='while writing input row 2 of .*ragged.jsonl'):
         convert(input_files=[str(source)], output_file=str(output))
 
@@ -3865,17 +3909,75 @@ def test_loader_detects_japanese_encodings(tmp_path: Path, encoding: str, text: 
     assert rows == [{'id': '1', 'name': text}]
 
 @pytest.mark.parametrize('encoding', ['utf-16', 'utf-16-be'])
-def test_loader_asks_for_the_encoding_of_utf16(tmp_path: Path, encoding: str):
-    """回帰テスト: UTF-16 を cp932 として読まず、--encoding を案内すること。"""
+def test_loader_detects_utf16_with_bom(tmp_path: Path, encoding: str):
+    """回帰テスト: BOM 付きの UTF-16 を cp932 として読まず、自動で判定すること。"""
     source = tmp_path / 'in.tsv'
     text = 'id\tname\r\n1\tあ\r\n'
     if encoding == 'utf-16-be':
         text = '\ufeff' + text
     source.write_bytes(text.encode(encoding))
-    with pytest.raises(ValueError, match='--encoding utf-16'):
+    for options in [{}, {'encoding': 'utf-16'}]:
+        rows = [dict(row.items()) for row in Loader(str(source), quiet=True, **options)]
+        assert rows == [{'id': '1', 'name': 'あ'}]
+    for name, text in [('in.jsonl', '{"a": "あ"}\r\n'), ('in.json', '[{"a": "あ"}]')]:
+        source = tmp_path / name
+        source.write_bytes(('\ufeff' + text).encode('utf-16-le'))
+        for quiet in [True, False]:
+            assert [row['a'] for row in Loader(str(source), quiet=quiet)] == ['あ']
+
+@pytest.mark.parametrize('content, message', [
+    ('\ufeffid\n1\n'.encode('utf-16-le') + b'x', 'starts like UTF-16'),
+    ('\ufeffid\n1\n'.encode('utf-32-le'), '--encoding utf-32'),
+])
+def test_loader_does_not_misread_other_files_as_utf16(
+    tmp_path: Path, content: bytes, message: str,
+):
+    """途中で切れた UTF-16 と UTF-32 は、読まずに理由を示すこと。"""
+    source = tmp_path / 'in.csv'
+    source.write_bytes(content)
+    with pytest.raises(ValueError, match=message):
         list(Loader(str(source), quiet=True))
-    rows = [dict(row.items()) for row in Loader(str(source), quiet=True, encoding='utf-16')]
-    assert rows == [{'id': '1', 'name': 'あ'}]
+
+# --- ドットを含む列名 -----------------------------------------------------
+
+def test_dots_without_a_name_on_both_sides_do_not_nest(tmp_path: Path):
+    """回帰テスト: 列名 'No.' が JSON で {"No": {"": ...}} にならないこと。"""
+    header = ['No.', '.NET', 'etc...', 'user.name', 'user.no.', 'No']
+    source = write_file(
+        tmp_path / 'in.csv', ','.join(header) + '\n1,2,3,4,5,6\n',
+    )
+    output = tmp_path / 'out.jsonl'
+    convert(input_files=[str(source)], output_file=str(output))
+    assert read_jsonl(output) == [{
+        'No.': '1', '.NET': '2', 'etc...': '3',
+        'user': {'name': '4', 'no.': '5'}, 'No': '6',
+    }]
+    back = tmp_path / 'back.csv'
+    convert(input_files=[str(output)], output_file=str(back))
+    assert back.read_text(encoding='utf-8') == source.read_text(encoding='utf-8')
+
+def test_columns_with_a_trailing_dot_work_in_every_step(tmp_path: Path):
+    """アクション・--pick・merge・compare で、'No.' や '.NET' を使えること。"""
+    source = write_file(tmp_path / 'in.csv', 'No.,No,.NET\n1,a,x\n2,b,y\n')
+    output = tmp_path / 'out.jsonl'
+    convert(
+        input_files=[str(source)], output_file=str(output),
+        list_actions=['cast:No.:as=int', 'filter:No.>1', 'assign:.NET', 'assign-format:s={No.}{.NET}'],
+        list_pick_columns=['No.', '.NET', 's'],
+    )
+    assert read_jsonl(output) == [{'No.': 2, '.NET': 'y', 's': '2y'}]
+    # NOTE: 'No' を外しても、別の列の 'No.' は残る
+    omitted = tmp_path / 'omitted.csv'
+    convert(input_files=[str(source)], output_file=str(omitted), list_actions=['omit:No'])
+    assert omitted.read_text(encoding='utf-8') == 'No.,.NET\n1,x\n2,y\n'
+    new = write_file(tmp_path / 'new.csv', 'No.,No\n2,c\n')
+    merged = tmp_path / 'merged.jsonl'
+    merge([str(source)], [str(new)], keys=['No.'], output_base_data_file=str(merged))
+    assert [row['No'] for row in read_jsonl(merged)] == ['a', 'c']
+    diff = tmp_path / 'diff.jsonl'
+    changed = write_file(tmp_path / 'changed.csv', 'No,No.\na,1\nb,3\n')
+    compare(str(source), str(changed), str(diff), query_keys=['No'], compare_keys=['No.'])
+    assert read_jsonl(diff) == [{'key': 'b', 'diff': {'-No.': '2', '+No.': '3'}}]
 
 # --- 入力の境界 -----------------------------------------------------------
 
@@ -3885,6 +3987,25 @@ def test_csv_reads_very_long_fields(tmp_path: Path):
     source.write_text('id,text\n1,' + 'x' * 200000 + '\n', encoding='utf-8')
     rows = list(Loader(str(source), quiet=True))
     assert len(rows[0]['text']) == 200000
+
+@pytest.mark.parametrize('no_header', [False, True])
+def test_csv_skips_blank_lines_and_warns(tmp_path: Path, capsys, no_header: bool):
+    """回帰テスト: CSV の空行をエラーにせず、読み飛ばして行番号を警告すること。"""
+    source = tmp_path / 'in.csv'
+    source.write_text('\nid,note\n1,"a\n\nb"\n\n2,\n\n', encoding='utf-8')
+    rows = [list(row.flat.values()) for row in Loader(str(source), no_header=no_header)]
+    assert rows == ([['id', 'note']] if no_header else []) + [['1', 'a\n\nb'], ['2', '']]
+    captured = capsys.readouterr()
+    merged = ' '.join((captured.out + captured.err).split())
+    assert 'warning: 3 blank line(s) were skipped' in merged
+    assert '(line 1, 6, 8)' in merged
+
+def test_csv_still_rejects_rows_with_missing_fields(tmp_path: Path):
+    """空行ではない、列数の合わない行は、これまでどおりエラーにすること。"""
+    source = tmp_path / 'in.csv'
+    source.write_text('id,note\n1,a\n \n', encoding='utf-8')
+    with pytest.raises(ValueError, match='has 1 fields'):
+        list(Loader(str(source), quiet=True))
 
 def test_jsonl_limit_does_not_count_blank_lines(tmp_path: Path):
     """回帰テスト: --limit が、読み飛ばす空行を行数に含めないこと。"""

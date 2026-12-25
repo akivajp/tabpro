@@ -6,13 +6,17 @@ from collections import OrderedDict
 
 from typing import Any
 
+from .split_path import split_path
+
 def set_nested_field_value(
     data: OrderedDict | list,
     field: str,
     value: Any,
 ):
-    if isinstance(field, str) and  '.' in field:
-        field, rest = field.split('.', 1)
+    rest = None
+    if isinstance(field, str):
+        field, rest = split_path(field)
+    if rest is not None:
         if isinstance(data, dict):
             sub_data = data.get(field)
         elif isinstance(data, list):
@@ -25,7 +29,7 @@ def set_nested_field_value(
             do_create_dict = True
             if isinstance(sub_data, list):
                 # NOTE: 続くフィールド文字列が数字の場合は、リストの要素として扱う
-                field2 = rest.split('.', 1)[0]
+                field2 = split_path(rest)[0]
                 if field2.isdigit():
                     do_create_dict = False
             if do_create_dict:

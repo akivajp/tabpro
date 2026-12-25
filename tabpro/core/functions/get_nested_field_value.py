@@ -2,6 +2,8 @@
 
 from collections import OrderedDict
 
+from .split_path import split_path
+
 def get_nested_field_value(
     data: OrderedDict | list,
     #field: str,
@@ -13,8 +15,8 @@ def get_nested_field_value(
             if index < len(data):
                 return data[index], True
             return None, False
-        if '.' in field:
-            field, rest = field.split('.', 1)
+        field, rest = split_path(field)
+        if rest is not None:
             if field.isdigit():
                 index = int(field)
                 if index < len(data):
@@ -33,10 +35,9 @@ def get_nested_field_value(
                 index = int(field)
                 if index in data:
                     return data[index], True
-            if '.' in field:
-                field, rest = field.split('.', 1)
-                if field in data:
-                    return get_nested_field_value(data[field], rest)
+            field, rest = split_path(field)
+            if rest is not None and field in data:
+                return get_nested_field_value(data[field], rest)
         else:
             raise TypeError(f'unsupported field type: {type(field)}')
     return None, False
