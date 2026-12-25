@@ -81,6 +81,8 @@ def merge(
     console.log('keys: ', keys)
     dict_key_to_row: dict[Any, Row] = OrderedDict()
     set_modified_keys = set()
+    # NOTE: 修正された行を、同じキーを持つ別の行と区別するため id() で覚える
+    set_modified_row_ids = set()
     all_base_rows = []
     all_modified_rows = []
     list_ignored_keys = []
@@ -207,6 +209,7 @@ def merge(
                 if found:
                     target_row[field] = value
             set_modified_keys.add(match_key)
+            set_modified_row_ids.add(id(target_row))
             num_modified += 1
     console.log('# modifications: ', num_modified)
     console.log('# modified rows: ', len(all_modified_rows))
@@ -225,10 +228,13 @@ def merge(
             progress=progress,
         )
     if output_remaining_data_file:
-        remaining_rows = []
-        for key, row in dict_key_to_row.items():
-            if key not in set_modified_keys:
-                remaining_rows.append(row)
+        # NOTE:
+        #   以前はキーごとに1行だけを見ていたため、重複を許した場合に、
+        #   同じキーを持つ行がどの出力にも現れず、黙って消えていた。
+        remaining_rows = [
+            row for row in all_base_rows
+            if id(row) not in set_modified_row_ids
+        ]
         console.log('# remaining rows: ', len(remaining_rows))
         save(
             remaining_rows,

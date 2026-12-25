@@ -144,7 +144,10 @@ def compare(
                         set_diff(diff_row, key, row1[key], added=False)
                 elif key in row2:
                     set_diff(diff_row, key, row2[key], added=True)
-        if len(diff_row) > 1:
+        # NOTE:
+        #   片方にしか無い行は、比較する列を持たない場合も差分として報告する
+        #   (以前は、そのような行の追加と削除が報告されなかった)。
+        if len(diff_row) > 1 or row1 is None or row2 is None:
             diff_rows.append(diff_row)
     console.log('# diff rows: ', len(diff_rows))
     if output_path is None:

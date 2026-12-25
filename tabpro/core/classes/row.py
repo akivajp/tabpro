@@ -181,6 +181,17 @@ class Row(Mapping):
     def __setitem__(self, key, value):
         if self._prefix:
             key = f'{self._prefix}.{key}'
+        if isinstance(value, dict):
+            # NOTE:
+            #   オブジェクトを別のオブジェクトで置き換えるとき、
+            #   元のオブジェクトだけが持つ列をフラット表現からも除く。
+            #   残っていると、CSV と JSON で違う値が出力される。
+            current, found = get_nested_field_value(self.nested, key)
+            if found and isinstance(current, dict):
+                prefix = f'{key}.'
+                for flat_key in list(self.flat.keys()):
+                    if isinstance(flat_key, str) and flat_key.startswith(prefix):
+                        del self.flat[flat_key]
         set_nested_field_value(self.nested, key, value)
         set_flat_field_value(self.flat, key, value)
 

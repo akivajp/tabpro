@@ -4060,3 +4060,63 @@ def test_assign_format_with_nested_and_numbered_fields(tmp_path: Path):
         list_actions=['assign-format:x={1}/{0}'], list_pick_columns=['x'],
     )
     assert read_jsonl(output) == [{'x': 'b/a'}]
+
+# --- 結合・比較・並べ替えの境界 -------------------------------------------
+
+def test_merge_remaining_keeps_every_duplicated_row(tmp_path: Path):
+    """回帰テスト: 重複を許した merge で、修正されなかった行が消えないこと。"""
+    base = tmp_path / 'base.csv'
+    base.write_text('id,v\n1,a\n1,b\n2,c\n2,d\n', encoding='utf-8')
+    new = tmp_path / 'new.csv'
+    new.write_text('id,v\n1,z\n', encoding='utf-8')
+    modified = tmp_path / 'modified.jsonl'
+    remaining = tmp_path / 'remaining.jsonl'
+    merge(
+        previous_files=[str(base)], modification_files=[str(new)], keys=['id'],
+        allow_duplicate_conventional_keys=True,
+        output_modified_data_file=str(modified),
+        output_remaining_data_file=str(remaining),
+    )
+    assert [row['v'] for row in read_jsonl(modified)] == ['z']
+    assert [row['v'] for row in read_jsonl(remaining)] == ['a', 'c', 'd']
+
+def test_replacing_an_object_drops_its_old_columns(tmp_path: Path):
+    """回帰テスト: オブジェクトを置き換えた結果が、CSV と JSON で一致すること。"""
+    base = tmp_path / 'base.jsonl'
+    base.write_text('{"id": 1, "u": {"a": 1, "b": 2}}\n', encoding='utf-8')
+    new = tmp_path / 'new.jsonl'
+    new.write_text('{"id": 1, "u": {"a": 9}}\n', encoding='utf-8')
+    output = tmp_path / 'out.csv'
+    merge(
+        previous_files=[str(base)], modification_files=[str(new)], keys=['id'],
+        merge_fields=['u'], output_base_data_file=str(output),
+    )
+    with open(output, encoding='utf-8', newline='') as f:
+        rows = list(csv.DictReader(f))
+    assert rows[0]['u.a'] == '9'
+    assert 'u.b' not in rows[0]
+
+def test_compare_reports_rows_without_compared_columns(tmp_path: Path):
+    """回帰テスト: 比較する列を持たない行の追加と削除も報告すること。"""
+    left = tmp_path / 'left.jsonl'
+    left.write_text('{"id": 1}\n{"id": 2, "n": "a"}\n', encoding='utf-8')
+    right = tmp_path / 'right.jsonl'
+    right.write_text('{"id": 2, "n": "a"}\n{"id": 3}\n', encoding='utf-8')
+    output = tmp_path / 'out.jsonl'
+    compare(str(left), str(right), str(output), query_keys=['id'], compare_keys=['n'])
+    assert read_jsonl(output) == [{'-key': '1'}, {'+key': '3'}]
+
+def test_sort_numeric_handles_nan_and_huge_integers(tmp_path: Path):
+    """回帰テスト: NaN で並びが崩れず、長い整数の大小を区別すること。"""
+    source = tmp_path / 'in.csv'
+    huge = '1' + '0' * 400
+    values = [huge, '12345678901234568', '12345678901234567', '3', 'nan', '1.5', '2']
+    source.write_text('n\n' + '\n'.join(values) + '\n', encoding='utf-8')
+    output = tmp_path / 'out.csv'
+    sort(
+        input_files=[str(source)], sort_keys=['n'],
+        output_file=str(output), numeric=True,
+    )
+    assert output.read_text(encoding='utf-8').split()[1:] == [
+        '1.5', '2', '3', '12345678901234567', '12345678901234568', huge, 'nan',
+    ]

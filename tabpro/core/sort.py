@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 
+import math
 import os
 import sys
 
@@ -28,6 +29,37 @@ from . console.views import (
 
 from .functions.get_primary_key import get_primary_key
 
+def parse_number(
+    value: Any,
+) -> int | float | None:
+    '''
+    値を数値として解釈する。
+
+    NOTE:
+        整数は float にしない。桁数の多い ID の大小が区別できなくなり、
+        さらに大きな整数では OverflowError になるため。
+        NaN は大小を比べられず、混ざると他の値の並びまで崩れるため、
+        数値として扱わない。
+
+    Args:
+        value: 解釈する値。
+
+    Returns:
+        数値。数値として解釈できない場合は None。
+    '''
+    if isinstance(value, int):
+        return value
+    text = str(value).strip()
+    try:
+        return int(text)
+    except ValueError:
+        pass
+    try:
+        number = float(text)
+    except ValueError:
+        return None
+    return None if math.isnan(number) else number
+
 def make_sort_key(
     primary_key: tuple,
     numeric: bool,
@@ -47,12 +79,10 @@ def make_sort_key(
         return primary_key
     parts = []
     for value in primary_key:
-        if isinstance(value, (int, float)):
-            parts.append((0, float(value)))
-            continue
-        try:
-            parts.append((0, float(str(value).strip())))
-        except (TypeError, ValueError):
+        number = parse_number(value)
+        if number is not None:
+            parts.append((0, number))
+        else:
             # NOTE:
             #   数値として解釈できない値は数値の後ろに、
             #   文字列としての順序で並べる。
