@@ -3886,6 +3886,25 @@ def test_csv_reads_very_long_fields(tmp_path: Path):
     rows = list(Loader(str(source), quiet=True))
     assert len(rows[0]['text']) == 200000
 
+@pytest.mark.parametrize('no_header', [False, True])
+def test_csv_skips_blank_lines_and_warns(tmp_path: Path, capsys, no_header: bool):
+    """回帰テスト: CSV の空行をエラーにせず、読み飛ばして行番号を警告すること。"""
+    source = tmp_path / 'in.csv'
+    source.write_text('\nid,note\n1,"a\n\nb"\n\n2,\n\n', encoding='utf-8')
+    rows = [list(row.flat.values()) for row in Loader(str(source), no_header=no_header)]
+    assert rows == ([['id', 'note']] if no_header else []) + [['1', 'a\n\nb'], ['2', '']]
+    captured = capsys.readouterr()
+    merged = ' '.join((captured.out + captured.err).split())
+    assert 'warning: 3 blank line(s) were skipped' in merged
+    assert '(line 1, 6, 8)' in merged
+
+def test_csv_still_rejects_rows_with_missing_fields(tmp_path: Path):
+    """空行ではない、列数の合わない行は、これまでどおりエラーにすること。"""
+    source = tmp_path / 'in.csv'
+    source.write_text('id,note\n1,a\n \n', encoding='utf-8')
+    with pytest.raises(ValueError, match='has 1 fields'):
+        list(Loader(str(source), quiet=True))
+
 def test_jsonl_limit_does_not_count_blank_lines(tmp_path: Path):
     """回帰テスト: --limit が、読み飛ばす空行を行数に含めないこと。"""
     source = tmp_path / 'in.jsonl'

@@ -41,6 +41,9 @@ of naming the output file:
 tabpro convert annotations.xlsx --output delivery.jsonl
 ```
 
+Blank lines in CSV, TSV and JSON Lines files are skipped, with a warning that
+gives their line numbers. They are not counted as rows.
+
 Excel cells are read as text so that dates and long numbers are not silently
 reinterpreted. `.xls` can be read but not written, because no maintained
 library still writes the legacy format; write `.xlsx` instead.

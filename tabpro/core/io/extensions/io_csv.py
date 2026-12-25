@@ -7,6 +7,7 @@ import csv
 from collections import OrderedDict
 
 from rich.console import Console
+from rich.markup import escape
 
 from . manage_loaders import (
     Row,
@@ -83,16 +84,28 @@ def _load_delimited(
     raise_field_size_limit()
     with open(input_file, 'r', encoding=encoding, newline='') as f:
         reader = csv.reader(f, delimiter=delimiter)
+        # NOTE:
+        #   空行 (末尾の空行を含む) はデータを運ばないため、JSONL と同じく
+        #   読み飛ばして、読み終えた後に行番号を警告する。以前は列数が
+        #   合わない行とみなされ、変換全体が止まっていた。
+        #   空白やカンマだけの行は、空行とはみなさない。
+        skipped_lines: list[int] = []
         if no_header:
-            for i, row in enumerate(get_iter(reader)):
+            for row in get_iter(reader):
+                if not row:
+                    skipped_lines.append(reader.line_num)
+                    continue
                 d = OrderedDict()
                 for j, field in enumerate(row):
                     d[f'{j}'] = field
                 yield Row.from_dict(d)
         else:
-            header: list[str] = []
+            header: list[str] | None = None
             for i, row in enumerate(get_iter(reader)):
-                if i == 0:
+                if not row:
+                    skipped_lines.append(reader.line_num)
+                    continue
+                if header is None:
                     header = row
                     continue
                 # NOTE:
@@ -110,6 +123,14 @@ def _load_delimited(
                 for j, field in enumerate(row):
                     d[header[j]] = field
                 yield Row.from_dict(d)
+        if skipped_lines and not quiet:
+            detail = ''
+            if len(skipped_lines) <= 10:
+                detail = f' (line {", ".join(map(str, skipped_lines))})'
+            console.log(
+                f'[yellow]warning: {len(skipped_lines)} blank line(s) '
+                f'were skipped in {escape(input_file)}{detail}[/yellow]'
+            )
 
 @register_loader('.csv')
 def load_csv(

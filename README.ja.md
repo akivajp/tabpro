@@ -39,6 +39,8 @@ Python 3.10 以降が必要です。
 tabpro convert annotations.xlsx --output delivery.jsonl
 ```
 
+CSV・TSV・JSON Lines の空行は読み飛ばし、行番号を警告します。行の番号には数えません。
+
 Excel のセルは文字列として読みます。日付や桁の多い数が、気付かないうちに別の値へ
 解釈されるのを防ぐためです。`.xls` は読めますが、書き出せません（旧形式を書き出せて、
 今も保守されているライブラリが無いため）。`.xlsx` で書き出してください。
