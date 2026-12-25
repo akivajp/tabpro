@@ -4232,3 +4232,19 @@ def test_database_types_can_be_written_and_aggregated(tmp_path: Path, monkeypatc
     report = json.loads((tmp_path / 'report.json').read_text(encoding='utf-8'))
     assert report['aggregated']['at']['type_count'] == {'datetime': 1}
     assert report['aggregated']['price']['count'] == {'1.10': 1}
+
+def test_excel_duplicate_headers_resolve_last_wins(tmp_path: Path):
+    """
+    回帰テスト: 同じ列名が2つある Excel で、README のとおり後の列が優先されること。
+
+    以前は2つ目が 'id.1' になり、入れ子の列と解釈されて、
+    1つ目の値が {"1": ...} というオブジェクトに置き換わっていた。
+    """
+    import openpyxl
+    book = openpyxl.Workbook()
+    book.active.append(['id', 'id', 'x', 'x.1'])
+    book.active.append(['a', 'b', 'c', 'd'])
+    book.save(tmp_path / 'book.xlsx')
+    rows = [dict(row.items()) for row in Loader(str(tmp_path / 'book.xlsx'), quiet=True)]
+    # NOTE: 初めから 'x.1' という名前の列は、そのまま残す
+    assert rows == [{'id': 'b', 'x': 'c', 'x.1': 'd'}]

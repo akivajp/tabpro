@@ -1,3 +1,4 @@
+import re
 import zipfile
 
 from typing import (
@@ -135,6 +136,45 @@ def select_sheets(
         )
     return [candidates[0]]
 
+def restore_duplicate_headers(
+    columns: list[Any],
+    input_file: str,
+    sheet_name: str,
+) -> list[Any]:
+    '''
+    pandas が重複した列名に付けた連番 ('id.1' など) を取り除く。
+
+    NOTE:
+        'id.1' は入れ子の列 (id の下の 1) と解釈されるため、そのままでは
+        1つ目の id の値がオブジェクトに置き換わってしまう。
+
+    Args:
+        columns: pandas が返した列名。
+        input_file: Excel ファイルのパス。
+        sheet_name: シート名。
+
+    Returns:
+        シートに書かれているとおりの列名。
+    '''
+    bases = {}
+    for index, column in enumerate(columns):
+        matched = re.fullmatch(r'(.+)\.\d+', column, re.S) \
+            if isinstance(column, str) else None
+        if matched and matched.group(1) in map(str, columns[:index]):
+            bases[index] = matched.group(1)
+    if not bases:
+        return columns
+    # NOTE: 初めから 'id.1' という名前の列と区別するため、見出しの行を読み直す
+    header = pd.read_excel(
+        input_file, sheet_name=sheet_name, dtype=str, header=None, nrows=1,
+        keep_default_na=False,
+    ).iloc[0]
+    return [
+        bases[index] if index in bases and header.iloc[index] == bases[index]
+        else column
+        for index, column in enumerate(columns)
+    ]
+
 def load_workbook_rows(
     input_file: str,
     label: str,
@@ -187,6 +227,10 @@ def load_workbook_rows(
             na_values=[''],
             header=None if no_header else 0,
         )
+        if not no_header:
+            df.columns = restore_duplicate_headers(
+                list(df.columns), input_file, sheet_name,
+            )
         # NOTE: NaN を None に変換しておかないと厄介
         df = df.replace([np.nan], [None])
         for _, series in df.iterrows():
