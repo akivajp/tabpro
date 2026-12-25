@@ -290,6 +290,15 @@ def load_schema(
                 raise SchemaError(
                     f'unique of column {name!r} must be true or "per_file".'
                 )
+            if key == 'pattern':
+                # NOTE: 検査を始めてから落ちる前に、読み込みの時点で断る
+                try:
+                    re.compile(str(param))
+                except re.error as e:
+                    raise SchemaError(
+                        f'pattern of column {name!r} is not a valid '
+                        f'regular expression: {e}'
+                    ) from e
             if key == 'max_length':
                 if isinstance(param, bool) or not isinstance(param, int):
                     raise SchemaError(

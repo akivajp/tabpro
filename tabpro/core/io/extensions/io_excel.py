@@ -1,3 +1,5 @@
+import zipfile
+
 from typing import (
     Any,
     Generator,
@@ -61,7 +63,13 @@ def get_sheet_names(
     '''
     if input_file.lower().endswith('.xlsx'):
         # NOTE: read_only にしないとブック全体をメモリに展開してしまう
-        workbook = openpyxl.load_workbook(input_file, read_only=True)
+        try:
+            workbook = openpyxl.load_workbook(input_file, read_only=True)
+        except zipfile.BadZipFile as e:
+            raise ValueError(
+                f'{input_file} is not a valid .xlsx file '
+                f'(it may be damaged, encrypted, or in another format)'
+            ) from e
         try:
             names = list(workbook.sheetnames)
             visible = [

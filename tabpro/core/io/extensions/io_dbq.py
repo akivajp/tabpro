@@ -207,7 +207,15 @@ def iter_sqlalchemy_rows(
             'which is not installed. Install it with: pip install "tabpro[sql]" '
             '(sqlite:// URLs need no extra installation).'
         ) from e
-    engine = sqlalchemy.create_engine(url)
+    try:
+        engine = sqlalchemy.create_engine(url)
+    except ImportError as e:
+        raise QuerySpecError(
+            f'The database driver for {url.split("://", 1)[0]} '
+            f'is not installed: {e}'
+        ) from e
+    except sqlalchemy.exc.SQLAlchemyError as e:
+        raise QuerySpecError(f'Invalid database url: {e}') from e
     try:
         with engine.connect() as connection:
             result = connection.execution_options(
@@ -215,6 +223,8 @@ def iter_sqlalchemy_rows(
             ).execute(sqlalchemy.text(query))
             columns = list(result.keys())
             yield columns, iter_cursor(result)
+    except sqlalchemy.exc.SQLAlchemyError as e:
+        raise ValueError(f'Database error: {e}') from e
     finally:
         engine.dispose()
 

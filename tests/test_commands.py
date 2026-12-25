@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 
 from collections import OrderedDict
 
@@ -3915,3 +3916,70 @@ def test_uppercase_extensions_are_accepted(tmp_path: Path):
         convert(input_files=[str(source)], output_file=str(output))
         source = output
     assert read_jsonl(source) == [{'a': '1'}]
+
+# --- 終了コード -----------------------------------------------------------
+
+def run_tabpro(*args: str, cwd: Path) -> subprocess.CompletedProcess:
+    """tabpro を別のプロセスとして実行する。"""
+    return subprocess.run(
+        [sys.executable, '-m', 'tabpro.cli', *args],
+        cwd=cwd, capture_output=True, text=True, encoding='utf-8',
+    )
+
+def test_validate_exits_2_when_the_check_cannot_run(tmp_path: Path):
+    """
+    回帰テスト: 検査できなかったときに、違反があったことを表す 1 で終わらないこと。
+    """
+    (tmp_path / 'in.csv').write_text('id\n1\n', encoding='utf-8')
+    (tmp_path / 'broken.xlsx').write_text('not a zip file', encoding='utf-8')
+    (tmp_path / 'folder.csv').mkdir()
+    (tmp_path / 'ok.yaml').write_text(
+        'columns:\n  id:\n    required: true\n', encoding='utf-8',
+    )
+    (tmp_path / 'bad.yaml').write_text(
+        'columns:\n  id:\n    pattern: "["\n', encoding='utf-8',
+    )
+    for source, schema, message in [
+        ('broken.xlsx', 'ok.yaml', 'broken.xlsx is not a valid .xlsx file'),
+        ('folder.csv', 'ok.yaml', 'folder.csv'),
+        ('in.csv', 'bad.yaml', "pattern of column 'id'"),
+    ]:
+        result = run_tabpro('validate', source, '--schema', schema, cwd=tmp_path)
+        assert result.returncode == 2, result.stderr
+        assert message in result.stderr
+        assert 'Traceback' not in result.stderr
+
+def test_invalid_filter_pattern_exits_2(tmp_path: Path):
+    """回帰テスト: 正規表現の誤りが、トレースバックにならないこと。"""
+    (tmp_path / 'in.csv').write_text('id\n1\n', encoding='utf-8')
+    result = run_tabpro(
+        'convert', 'in.csv', '--do', 'filter:id=~[', '--output', 'out.csv', cwd=tmp_path,
+    )
+    assert result.returncode == 2
+    assert 'Traceback' not in result.stderr
+
+@pytest.mark.skipif(os.name == 'nt', reason='POSIX のパイプを前提とする')
+def test_aggregate_survives_a_closed_pipe(tmp_path: Path):
+    """回帰テスト: head などが先に終わっても、トレースバックを出さないこと。"""
+    (tmp_path / 'in.csv').write_text(
+        ','.join(f'c{i}' for i in range(3000)) + '\n'
+        + ','.join(str(i) for i in range(3000)) + '\n',
+        encoding='utf-8',
+    )
+    with subprocess.Popen(
+        [sys.executable, '-m', 'tabpro.cli', 'aggregate', 'in.csv'],
+        cwd=tmp_path, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    ) as process:
+        process.stdout.read(1)
+        process.stdout.close()
+        stderr = process.stderr.read().decode('utf-8')
+    assert 'BrokenPipeError' not in stderr
+
+def test_sqlalchemy_errors_are_reported_as_value_errors(tmp_path: Path):
+    """回帰テスト: SQLAlchemy の例外が、トレースバックのまま漏れないこと。"""
+    pytest.importorskip('sqlalchemy')
+    for url in [
+        'sqlite+pysqlite:///:memory:', 'not a url', 'sqlite+nosuchdriver:///x.db',
+    ]:
+        with pytest.raises(ValueError):
+            list(iter_sqlalchemy_rows(url, 'SELECT x FROM missing_table'))

@@ -3,6 +3,8 @@
 
 import argparse
 import os
+import re
+import sqlite3
 import sys
 
 from typing import Callable
@@ -34,11 +36,27 @@ def parse_and_run(
         logger.debug('args: %s', args)
         if args.handler:
             args.handler(args)
+            # NOTE: パイプの先が閉じていれば、終了処理の前にここで検出する
+            sys.stdout.flush()
         else:
             parser.print_help()
             sys.exit(1)
+    except BrokenPipeError:
+        # NOTE:
+        #   head などが先に終わった場合。利用者の誤りではないため、何も
+        #   表示しない。終了処理での書き出しが再び失敗しないよう、
+        #   標準出力を捨てる (Python の公式文書にある方法)。
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        sys.exit(1)
     except (
-        FileNotFoundError,
+        # NOTE:
+        #   FileNotFoundError のほか、権限の不足や空き容量の不足も含む。
+        #   捕まえないと終了コードが 1 になり、validate では
+        #   「違反があった」と区別できない。
+        OSError,
+        # NOTE: フィルターやスキーマの正規表現の誤り
+        re.error,
+        sqlite3.Error,
         # NOTE: LookupError は KeyError (存在しない列など) と
         #   unknown encoding (誤った --encoding 指定) の両方を含む
         LookupError,
