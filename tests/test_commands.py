@@ -4120,3 +4120,87 @@ def test_sort_numeric_handles_nan_and_huge_integers(tmp_path: Path):
     assert output.read_text(encoding='utf-8').split()[1:] == [
         '1.5', '2', '3', '12345678901234567', '12345678901234568', huge, 'nan',
     ]
+
+# --- 集計と端末への表示 ---------------------------------------------------
+
+def test_aggregate_nested_objects_in_arrays(tmp_path: Path):
+    """回帰テスト: 配列の要素がさらにオブジェクトを持っていても集計できること。"""
+    source = tmp_path / 'in.jsonl'
+    source.write_text('{"a": [{"b": {"c": 1}}, {"b": {"c": 2}}]}\n', encoding='utf-8')
+    output = tmp_path / 'out.json'
+    aggregate(input_files=[str(source)], output_file=str(output))
+    report = json.loads(output.read_text(encoding='utf-8'))
+    assert report['aggregated']['a[].b.c']['count'] == {'1': 1, '2': 1}
+
+def test_aggregate_keeps_counts_of_values_shown_alike(tmp_path: Path):
+    """回帰テスト: 表示が同じになる値の件数が、上書きされて消えないこと。"""
+    source = tmp_path / 'in.jsonl'
+    values = ['x' * 120 + '1', 'x' * 120 + '2', 1, '1', None, 'null']
+    source.write_text(
+        ''.join(json.dumps({'v': v}) + '\n' for v in values), encoding='utf-8',
+    )
+    output = tmp_path / 'out.json'
+    aggregate(input_files=[str(source)], output_file=str(output))
+    count = json.loads(output.read_text(encoding='utf-8'))['aggregated']['v']['count']
+    assert count == {
+        'x' * 100 + '...': 1, 'x' * 100 + '... (2)': 1,
+        '1': 1, '1 (2)': 1, 'null': 1, 'null (2)': 1,
+    }
+
+def test_column_names_with_brackets_are_shown_as_they_are(tmp_path: Path, capsys):
+    """
+    回帰テスト: 角括弧を含む列名が、表示から消えたり落ちたりしないこと。
+
+    以前は rich の書式指定と解釈され、'重さ[kg]' の [kg] が消えていた。
+    """
+    source = tmp_path / 'in.csv'
+    source.write_text('w[kg],[/x]\n1,2\n', encoding='utf-8')
+    schema = tmp_path / 'schema.yaml'
+    schema.write_text('columns:\n  "w[kg]":\n    enum: [2]\n', encoding='utf-8')
+    aggregate(
+        input_files=[str(source)], compare_columns=True,
+        output_file=str(tmp_path / 'out.json'),
+    )
+    validate(input_files=[str(source)], schema_path=str(schema))
+    convert(input_files=[str(source)], list_pick_columns=['w[kg]', 'no[kg]'])
+    captured = capsys.readouterr()
+    text = captured.out + captured.err
+    assert text.count('w[kg]') >= 2
+    assert '[/x]' in text
+    assert 'no[kg]' in text
+
+@pytest.mark.skipif(os.name == 'nt', reason='擬似端末を前提とする')
+@pytest.mark.parametrize('args, returncode', [
+    (['sort', 'in.csv', '--sort-keys', 'id'], 0),
+    (['compare', 'in.csv', 'other.csv', '--query', 'id'], 0),
+    (['compare', 'in.csv', 'in.csv', '--query', 'id'], 0),
+    (['convert', 'missing.csv', '--output', 'out.csv'], 2),
+])
+def test_commands_on_a_terminal(tmp_path: Path, args: list[str], returncode: int):
+    """
+    回帰テスト: 端末で実行したときの表示が落ちず、カーソルが元に戻ること。
+    """
+    import pty
+    (tmp_path / 'in.csv').write_text('id,v\n1,a\n', encoding='utf-8')
+    (tmp_path / 'other.csv').write_text('id,v\n1,b\n', encoding='utf-8')
+    master, slave = pty.openpty()
+    process = subprocess.Popen(
+        [sys.executable, '-m', 'tabpro.cli', *args],
+        cwd=tmp_path, stdin=slave, stdout=slave, stderr=slave,
+        env={**os.environ, 'TERM': 'xterm'},
+    )
+    os.close(slave)
+    output = b''
+    while True:
+        try:
+            chunk = os.read(master, 4096)
+        except OSError:
+            # NOTE: Linux では、相手側が閉じると EIO になる
+            break
+        if not chunk:
+            break
+        output += chunk
+    os.close(master)
+    assert process.wait() == returncode, output.decode('utf-8', 'replace')
+    assert output.count(b'\x1b[?25l') > 0
+    assert output.rfind(b'\x1b[?25h') > output.rfind(b'\x1b[?25l')

@@ -147,7 +147,7 @@ def sort(
     if output_file is None and sys.stdout.isatty():
         if len(all_input_row_items) > 0:
             console.print(Panel(
-                all_input_row_items[0][1],
+                all_input_row_items[0][1].nested,
                 title='first row',
                 title_align='left',
                 border_style='cyan',

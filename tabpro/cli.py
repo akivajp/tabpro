@@ -35,7 +35,11 @@ def parse_and_run(
             verbose = True
         logger.debug('args: %s', args)
         if args.handler:
-            args.handler(args)
+            from . core.progress import stop_active_progresses
+            try:
+                args.handler(args)
+            finally:
+                stop_active_progresses()
             # NOTE: パイプの先が閉じていれば、終了処理の前にここで検出する
             sys.stdout.flush()
         else:

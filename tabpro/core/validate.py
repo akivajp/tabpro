@@ -22,6 +22,7 @@ from typing import (
 import yaml
 
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from . classes.row import Row
@@ -479,7 +480,7 @@ def print_summary(
         table.add_column('column', overflow='fold')
         table.add_column('rows', justify='right')
         for name, count in result.unknown_columns.items():
-            table.add_row(f'[yellow]{name}[/yellow]', str(count))
+            table.add_row(f'[yellow]{escape(name)}[/yellow]', str(count))
         console.print(table)
     if not result.violations:
         return
@@ -495,7 +496,7 @@ def print_summary(
     for (column, rule), count in sorted(
         counts.items(), key=lambda item: item[1], reverse=True,
     ):
-        table.add_row(str(column), str(rule), f'[red]{count}[/red]')
+        table.add_row(escape(str(column)), str(rule), f'[red]{count}[/red]')
     console.print(table)
 
 def validate(

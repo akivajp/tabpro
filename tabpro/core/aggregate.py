@@ -27,6 +27,7 @@ from . console.views import (
     Panel,
 )
 
+from rich.markup import escape
 from rich.table import Table
 
 class ValueCounter:
@@ -74,6 +75,12 @@ class ValueCounter:
     def __len__(self):
         return len(self.main_counter)
 
+def to_json_key(key: Any) -> str:
+    '''JSON のオブジェクトのキーとして書かれるときの文字列を返す。'''
+    if isinstance(key, str):
+        return key
+    return json.dumps(key, default=str)
+
 def get_sorted(
     counter: dict[str, Any],
     show_count_max_length: int,
@@ -82,6 +89,7 @@ def get_sorted(
     min_count: int = 0,
 ):
     dict_sorted = OrderedDict()
+    json_key_counts: dict[str, int] = {}
     if max_items == 0:
         return dict_sorted
     for key, value in sorted(
@@ -97,6 +105,14 @@ def get_sorted(
         if isinstance(key, str):
             if len(key) > show_count_max_length:
                 show_key = key[:show_count_max_length] + '...'
+        # NOTE:
+        #   切り詰めると同じになる値や、JSON のキーとしては同じになる値
+        #   (1 と '1'、null と 'null') が、互いを上書きして消えないようにする。
+        json_key = to_json_key(show_key)
+        num_same = json_key_counts.get(json_key, 0) + 1
+        json_key_counts[json_key] = num_same
+        if num_same > 1:
+            show_key = f'{json_key} ({num_same})'
         dict_sorted[show_key] = value
         if max_items is not None:
             if len(dict_sorted) >= max_items:
@@ -110,6 +126,19 @@ def aggregate_one(
     value: Any,
     list_keys_to_expand: list[str],
 ):
+    if isinstance(value, dict):
+        # NOTE:
+        #   配列の要素が持つオブジェクト。行の直下と同じく列に展開する
+        #   (そのまま数えようとすると、辞書のキーにできずに落ちる)。
+        for dict_key, dict_value in value.items():
+            aggregate_one(
+                aggregated,
+                dict_counters,
+                f'{key}.{dict_key}',
+                dict_value,
+                list_keys_to_expand,
+            )
+        return
     aggregation = aggregated.setdefault(key, {})
     if key not in dict_counters:
         dict_counters[key] = ValueCounter()
@@ -259,14 +288,14 @@ def print_column_comparison(
         table = Table(title='columns per file', title_justify='left')
         table.add_column('file', overflow='fold')
         for column in columns:
-            table.add_column(str(column), justify='center')
+            table.add_column(escape(str(column)), justify='center')
         for file_path in files:
             present = comparison['matrix'][file_path]
             cells = [
                 '[green]o[/green]' if present[c] else '[red]-[/red]'
                 for c in columns
             ]
-            table.add_row(os.path.basename(file_path), *cells)
+            table.add_row(escape(os.path.basename(file_path)), *cells)
         console.print(table)
     else:
         table = Table(title='column occurrence', title_justify='left')
@@ -280,7 +309,7 @@ def print_column_comparison(
                 status = f'[yellow]missing in {num_files - count}[/yellow]'
             else:
                 status = f'[red]only in {count}[/red]'
-            table.add_row(str(column), f'{count}/{num_files}', status)
+            table.add_row(escape(str(column)), f'{count}/{num_files}', status)
         console.print(table)
     if comparison['missing'] or comparison['extra']:
         table = Table(title='files that differ from the expected columns', title_justify='left')
@@ -293,9 +322,9 @@ def print_column_comparison(
             if not lacking and not surplus:
                 continue
             table.add_row(
-                os.path.basename(file_path),
-                '[red]' + ', '.join(map(str, lacking)) + '[/red]' if lacking else '',
-                '[yellow]' + ', '.join(map(str, surplus)) + '[/yellow]' if surplus else '',
+                escape(os.path.basename(file_path)),
+                '[red]' + escape(', '.join(map(str, lacking))) + '[/red]' if lacking else '',
+                '[yellow]' + escape(', '.join(map(str, surplus))) + '[/yellow]' if surplus else '',
             )
         console.print(table)
     if comparison['name_variants']:
@@ -305,7 +334,7 @@ def print_column_comparison(
         )
         table.add_column('variants', overflow='fold')
         for variants in comparison['name_variants']:
-            table.add_row('[yellow]' + ' / '.join(map(str, variants)) + '[/yellow]')
+            table.add_row('[yellow]' + escape(' / '.join(map(str, variants))) + '[/yellow]')
         console.print(table)
 
 def aggregate(

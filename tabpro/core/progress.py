@@ -1,4 +1,5 @@
 import sys
+import weakref
 
 from typing import (
     Iterable,
@@ -14,6 +15,20 @@ from rich.progress import (
 )
 
 T = TypeVar("T")
+
+# 表示を始めて、まだ止めていない Progress
+active_progresses: weakref.WeakSet = weakref.WeakSet()
+
+def stop_active_progresses() -> None:
+    '''
+    止めていない進捗の表示を全て止める。
+
+    NOTE:
+        表示中は端末のカーソルを隠すため、エラーで stop() を呼ばずに
+        終わると、終了後もカーソルが隠れたままになる。
+    '''
+    for active in list(active_progresses):
+        active.stop()
 
 class Progress(progress.Progress):
     def __init__(
@@ -36,6 +51,16 @@ class Progress(progress.Progress):
             console = console,
             **kwargs
         )
+
+    def start(self) -> None:
+        '''進捗の表示を始める。'''
+        active_progresses.add(self)
+        super().start()
+
+    def stop(self) -> None:
+        '''進捗の表示を終え、カーソルを元に戻す。'''
+        active_progresses.discard(self)
+        super().stop()
 
     def add_task(self,
         description: str,

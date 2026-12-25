@@ -5,6 +5,7 @@ import sys
 
 # 3-rd party modules
 
+from rich.markup import escape
 
 from . progress import Progress
 
@@ -226,7 +227,7 @@ def convert(
                     except Exception as e:
                         if verbose:
                             #console.log('error in row index: ', index)
-                            logger.error('error in row index: ', index)
+                            logger.error('error in row index: %s', index)
                         raise e
                 if config.pick:
                     # NOTE:
@@ -291,8 +292,8 @@ def convert(
             #   以前は存在しない picked 列 (タイポ) が黙って無視され、
             #   出力の列が静かに欠けていた。
             console.log(
-                f'[yellow]warning: --pick column(s) {sorted(unfound)} '
-                f'were not found in any row of {unpicked_input_file} '
+                f'[yellow]warning: --pick column(s) {escape(str(sorted(unfound)))} '
+                f'were not found in any row of {escape(unpicked_input_file)} '
                 f'and were omitted from the output.[/yellow]'
             )
     set_unmatched_ignore_file_rows = set_ignore_file_rows - set_matched_ignore_file_rows

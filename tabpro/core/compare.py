@@ -154,16 +154,16 @@ def compare(
         if sys.stdout.isatty():
             if len(diff_rows) > 0:
                 console.print(Panel(
-                    diff_rows[0],
+                    diff_rows[0].nested,
                     title='first diff row',
-                    title_justify='left',
+                    title_align='left',
                     border_style='yellow',
                 ))
             else:
                 console.print(Panel(
                     'no diff rows',
                     title='diff',
-                    title_justify='left',
+                    title_align='left',
                     border_style='green',
                 ))
     else:
