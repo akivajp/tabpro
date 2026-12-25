@@ -758,17 +758,61 @@ def test_validate_no_warnings_option_silences_schema_key_warning(
     captured = capsys.readouterr()
     assert 'unknown key(s)' not in (captured.out + captured.err)
 
+def test_ragged_jsonl_is_written_to_csv(tmp_path: Path, capsys):
+    """
+    回帰テスト: 行ごとに列が違うデータを CSV に書けること。
+
+    以前は、最初の行に無い列が現れるとエラーになっていた。
+    """
+    source = write_file(
+        tmp_path / 'ragged.jsonl',
+        '{"id": 1, "note": "a\\r\\nb,\\"c\\""}\n{"mail": "x", "id": 2}\n'
+        '{"id": 3, "u": {"k": "\\r"}, "mail": null}\n',
+    )
+    output = tmp_path / 'out.csv'
+    convert(input_files=[str(source)], output_file=str(output))
+    with open(output, encoding='utf-8', newline='') as f:
+        assert list(csv.reader(f)) == [
+            ['id', 'note', 'mail', 'u.k'],
+            ['1', 'a\r\nb,"c"', '', ''],
+            ['2', '', 'x', ''],
+            ['3', '', '', '\r'],
+        ]
+    captured = capsys.readouterr()
+    # NOTE: 行末に付くファイル名が文の途中に混ざるため、折り返されない部分で調べる
+    assert "warning: column(s) ['mail', 'u.k']" in captured.out + captured.err
+    assert sorted(path.name for path in tmp_path.iterdir()) == ['out.csv', 'ragged.jsonl']
+    # NOTE: --pick があれば、その順に並べ、警告しない
+    convert(
+        input_files=[str(source)], output_file=str(output),
+        list_pick_columns=['mail', 'user=u', 'id'],
+    )
+    assert output.read_text(encoding='utf-8') == 'mail,user.k,id\n,,1\nx,,2\n,"\n",3\n'
+    captured = capsys.readouterr()
+    assert 'warning: column(s)' not in (captured.out + captured.err)
+
+def test_merge_can_add_a_column_to_a_later_row(tmp_path: Path):
+    """回帰テスト: 修正で足した列が2行目以降だけにあっても、CSV に書けること。"""
+    base = write_file(tmp_path / 'base.csv', 'id,name\n1,a\n2,b\n')
+    new = write_file(tmp_path / 'new.csv', 'id,memo\n2,x\n')
+    output = tmp_path / 'out.csv'
+    merge(
+        previous_files=[str(base)], modification_files=[str(new)], keys=['id'],
+        output_base_data_file=str(output),
+    )
+    rows = read_csv(output)
+    assert [(row['id'], row['memo']) for row in rows] == [('1', ''), ('2', 'x')]
+
 def test_ragged_jsonl_csv_error_mentions_row_origin(tmp_path: Path):
     """
-    列が揃っていない JSONL を CSV に書き出すと行の出自が表示される。
+    見出しを後から直せない出力先では、行の出自を示してエラーにする。
 
-    以前は csv.DictWriter の素のメッセージ
-    ("dict contains fields not in fieldnames: ...") だけで、
-    どのファイルの何行目かが分からなかった。
+    ハードリンクのある出力先には直接書き込むため、見出しを直せない。
     """
     source = tmp_path / 'ragged.jsonl'
     source.write_text('{"id": 1, "name": "alice"}\n{"id": 2, "mail": "x"}\n')
-    output = tmp_path / 'out.csv'
+    output = write_file(tmp_path / 'out.csv', '')
+    os.link(output, tmp_path / 'link.csv')
     with pytest.raises(ValueError, match='while writing input row 2 of .*ragged.jsonl'):
         convert(input_files=[str(source)], output_file=str(output))
 

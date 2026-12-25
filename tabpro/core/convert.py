@@ -136,6 +136,9 @@ def convert(
             output_file,
             progress=progress,
         )
+        if config.pick:
+            # NOTE: 最初の行に無い列が後から現れても、--pick の順に並べる
+            writer.column_order = [pick.target for pick in config.pick]
     # NOTE:
     #   除外行も溜めずに書き出す。以前は全件をメモリに保持していたため、
     #   除外行が多いと、入力の大きさに比例してメモリを消費していた。
@@ -256,9 +259,7 @@ def convert(
                         writer.push_row(row)
                     except ValueError as e:
                         # NOTE:
-                        #   csv.DictWriter の素のメッセージ
-                        #   ("dict contains fields not in fieldnames: ...")
-                        #   には行の出自が無いため、異常データの特定に
+                        #   writer のメッセージには行の出自が無いため、異常データの特定に
                         #   一手間必要だった。ここでなら入力ファイルと
                         #   行番号が分かるので、メッセージに付け足す。
                         #   (JSON のような全行溜め込み型の writer は

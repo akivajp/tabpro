@@ -8,6 +8,7 @@ import shutil
 
 from typing import (
     IO,
+    Callable,
 )
 
 import pandas as pd
@@ -43,12 +44,10 @@ class ReplacingFile:
         # NOTE: シンボリックリンク自体は残し、リンク先を置き換える
         self.path = os.path.realpath(target)
         self.temp_path: str | None = None
+        self.open_options = kwargs
         fobj: IO | None = None
         if self._is_replaceable():
-            temp_path = os.path.join(
-                os.path.dirname(self.path),
-                f'.{os.path.basename(self.path)}.{secrets.token_hex(4)}.tmp',
-            )
+            temp_path = self._make_temp_path()
             try:
                 fobj = open(temp_path, mode.replace('w', 'x'), **kwargs)
                 self.temp_path = temp_path
@@ -58,6 +57,36 @@ class ReplacingFile:
         if fobj is None:
             fobj = open(target, mode, **kwargs)
         self.fobj: IO = fobj
+
+    def _make_temp_path(self) -> str:
+        return os.path.join(
+            os.path.dirname(self.path),
+            f'.{os.path.basename(self.path)}.{secrets.token_hex(4)}.tmp',
+        )
+
+    def rewrite(self, copy: Callable[[IO, IO], None]) -> None:
+        '''
+        書き終えた一時ファイルの中身を、commit() の前に書き直す。
+
+        一時ファイルに書いている場合 (temp_path がある場合) だけ使える。
+
+        Args:
+            copy: 書き直す前と後のファイルを受け取り、中身を写す関数。
+        '''
+        assert self.temp_path is not None
+        self.fobj.close()
+        new_path = self._make_temp_path()
+        try:
+            with (
+                open(self.temp_path, 'r', **self.open_options) as source,
+                open(new_path, 'x', **self.open_options) as target,
+            ):
+                copy(source, target)
+            os.replace(new_path, self.temp_path)
+        except BaseException:
+            if os.path.exists(new_path):
+                os.remove(new_path)
+            raise
 
     def _is_replaceable(self) -> bool:
         '''出力先を別のファイルで置き換えてよいかを判定する。'''
@@ -133,6 +162,8 @@ class BaseWriter:
         self.finished: bool = False
         self.progress: Progress | None = progress
         self.task_id: TaskID | None = None
+        # NOTE: 見出しに並べる列の順。指定が無ければ、現れた順にする
+        self.column_order: list[str] | None = None
         if not self.support_streaming():
             self.streaming = False
         if self.streaming:
@@ -195,7 +226,10 @@ class BaseWriter:
     
     def _write_all_rows(self):
         raise NotImplementedError
-    
+
+    def _finish(self) -> None:
+        '''全ての行を書いた後、出力先を置き換える前に行う処理。'''
+
     def close(self):
         if self.finished:
             return
@@ -211,6 +245,7 @@ class BaseWriter:
                     console = self._get_console()
                     console.log(f'writing {len(self.rows)} rows into: ', self.target)
                 self._write_all_rows()
+            self._finish()
         except BaseException:
             self.abort()
             raise

@@ -62,6 +62,11 @@ accepted by `convert`, `aggregate` and `validate`. Nested JSON values are flatte
 written to CSV/TSV/Excel (`user.name`), and rebuilt into nested objects when
 written back to JSON/JSON Lines.
 
+Rows need not all have the same columns, whether they come from JSON or from
+several input files. In a CSV or TSV output, columns missing from the first row
+are added to the end of the header, with a warning, and rows without them get an
+empty value. With `--pick`, the columns keep the order given there.
+
 ## Reading from a database
 
 A `.dbq` file describes a query, and is then accepted anywhere an input file

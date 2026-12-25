@@ -60,6 +60,10 @@ warning: book.xlsx has 3 sheets; reading only 'first' and skipping
 入れ子の JSON の値は、CSV・TSV・Excel に書き出すときにドット区切りの列
 （`user.name`）へ展開し、JSON・JSON Lines に書き戻すときに入れ子へ戻します。
 
+行によって列が違っていてもかまいません（JSON の入力や、複数の入力ファイルなど）。
+CSV・TSV に書き出すときは、最初の行に無い列を見出しの末尾に足して警告し、その列の
+無い行は空にします。`--pick` を指定した場合は、その順に並べます。
+
 ## データベースから読む
 
 `.dbq` ファイルにクエリを書くと、入力ファイルを渡せる場所ならどこでも使えます。
