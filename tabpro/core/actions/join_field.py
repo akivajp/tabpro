@@ -18,6 +18,10 @@ def join_field(
             #   parse-json で生成された配列には数値などが混ざりうる。
             #   以前は str.join に直接渡していたため、非文字列の要素が
             #   1つでもあると TypeError で停止していた。文字列化して結合する。
-            value = delimiter.join(str(item) for item in value)
+            #   null の要素は 'None' という文字列にせず、空文字にする
+            #   (要素を省くと、何番目の値かが分からなくなる)。
+            value = delimiter.join(
+                '' if item is None else str(item) for item in value
+            )
         row.staging[config.target] = value
     return row

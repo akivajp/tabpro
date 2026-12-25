@@ -35,6 +35,14 @@ class FieldFormatter(string.Formatter):
         except (AttributeError, IndexError, KeyError, TypeError):
             return f'__{field_name}__undefined__', field_name
 
+    def format_field(self, value, format_spec):
+        # NOTE:
+        #   null を 'None' と書かず、空文字にする。{name!s} のように
+        #   変換を指定した場合は、先に文字列になるため 'None' のまま。
+        if value is None and not format_spec:
+            return ''
+        return super().format_field(value, format_spec)
+
 def assign_format(
     row: Row,
     config: AssignFormatConfig,

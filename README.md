@@ -522,6 +522,9 @@ The same holds for `--pick` and the other options that take several values.
 Rows rejected by a filter are dropped unless `--output-file-filtered-out`
 is given.
 
+`join` and `assign-format` write a null as an empty string. In `assign-format`,
+`{a!s}` writes it as `None`.
+
 NOTE: when a filter field is missing from a row, `==`, `!=`, `=~` and the
 numeric comparisons see an empty value. The comparisons treat this as
 "not matching": a missing field fails `==` and passes `!=`, so

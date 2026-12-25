@@ -482,6 +482,9 @@ tabpro convert in.csv --do 'cast:score=score:as=int' --do 'filter:score!=0' ...
 | `replace` | `replace:t=s` | `old`, `new`, `count`, `recursive` | 文字列の一部を置き換える |
 | `split` | `split:t=s` | `delimiter` | 文字列を分けて配列にする |
 
+`join` と `assign-format` は、null を空文字として書きます。`assign-format` で
+`{a!s}` と書くと `None` になります。
+
 フィルターで外れた行は、`--output-file-filtered-out` が無ければ捨てます。
 
 フィルターの項目が行に無いときは、「条件に合わない」とみなします。`==` では外れ、

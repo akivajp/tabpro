@@ -3285,6 +3285,21 @@ def test_join_field_stringifies_non_string_items():
     join_field(row, JoinConfig(target='joined', source='values'))
     assert row.staging['joined'] == '1;a;2.5'
 
+def test_null_is_not_written_as_none(tmp_path: Path):
+    '''
+    回帰テスト: null が join と assign-format で 'None' と書かれないこと。
+    '''
+    source = write_file(
+        tmp_path / 'in.jsonl', '{"tags": ["x", null, "y"], "a": null, "b": 0}\n',
+    )
+    output = tmp_path / 'out.jsonl'
+    convert(
+        input_files=[str(source)], output_file=str(output),
+        list_actions=['join:tags', 'assign-format:s=<{a}|{b}|{a!s}>'],
+        list_pick_columns=['tags', 's'],
+    )
+    assert read_jsonl(output) == [{'tags': 'x;;y', 's': '<|0|None>'}]
+
 def test_join_field_passes_through_non_list():
     '''join: 非リスト値はそのまま staging に写されること。'''
     from tabpro.core.actions.join_field import join_field
