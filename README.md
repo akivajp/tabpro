@@ -616,8 +616,10 @@ process:
 ## Known limitations
 
 - **Memory.** `convert` and `validate` stream: they read a row, handle it and
-  let it go, so memory stays flat whatever the input size. `aggregate` holds
-  the distinct values it is counting. `sort`, `compare` and `merge` have to
+  let it go, so memory stays flat whatever the input size. That holds for CSV,
+  TSV, JSON Lines and `.dbq`: a JSON or Excel file is read as a whole, and
+  written only after every row is collected. `validate` also keeps the list of
+  violations it has found. `aggregate` holds the distinct values it is counting. `sort`, `compare` and `merge` have to
   hold every row by their nature — sorting and matching are not decidable one
   row at a time. Measured on a 30 MB JSON Lines file of 200,000 rows:
 
@@ -644,8 +646,11 @@ process:
   conversion is attempted, so the value is delivered exactly as read.
 - **Text encoding is auto-detected**, but only among UTF-8 (BOM tolerated),
   Shift-JIS (`cp932`) and EUC-JP. A file that decodes as none of them fails
-  with an error that asks for an explicit `--encoding`. When `--encoding` is
+  with an error that asks for an explicit `--encoding`, and so does UTF-16. When `--encoding` is
   given, it is used strictly: no fallback, a wrong value stays an error.
+- **Excel cells cannot hold everything.** Integers of more than 15 digits are
+  written as text, because an Excel number would change their last digits. Text
+  longer than 32,767 characters is truncated, with a warning.
 - **Duplicate column names in a CSV/TSV/Excel header resolve last-wins.**
   If the same name appears twice, the later column's values shadow the
   earlier ones and the earlier values are silently unavailable. To address
