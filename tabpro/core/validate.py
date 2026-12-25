@@ -556,11 +556,13 @@ def validate(
     result = ValidationResult()
     # NOTE: unique の判定は入力全体にまたがるため、ファイルをまたいで保持する
     state = ValidationState()
-    writer_valid = get_writer(output_valid, progress=progress) \
-        if output_valid else None
-    writer_invalid = get_writer(output_invalid, progress=progress) \
-        if output_invalid else None
+    writer_valid = None
+    writer_invalid = None
     try:
+        if output_valid:
+            writer_valid = get_writer(output_valid, progress=progress)
+        if output_invalid:
+            writer_invalid = get_writer(output_invalid, progress=progress)
         for input_file in input_files:
             loader = get_loader(
                 input_file,

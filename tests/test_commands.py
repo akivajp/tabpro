@@ -3737,3 +3737,45 @@ def test_output_keeps_permissions_and_links(tmp_path: Path, csv_file: Path):
         with pytest.raises(PermissionError):
             convert(input_files=[str(csv_file)], output_file=str(real))
         assert len(read_jsonl(real)) == 1
+
+def test_convert_streams_filtered_out_rows(tmp_path: Path, monkeypatch):
+    """回帰テスト: 除外行を溜め込まず、読みながら書き出すこと。"""
+    from tabpro.core import convert as convert_module
+    source = tmp_path / 'in.csv'
+    source.write_text('a\n1\n2\n', encoding='utf-8')
+    writers = []
+    original = convert_module.get_writer
+    def recording_get_writer(*args, **kwargs):
+        writers.append(original(*args, **kwargs))
+        return writers[-1]
+    monkeypatch.setattr(convert_module, 'get_writer', recording_get_writer)
+    convert(
+        input_files=[str(source)],
+        output_file=str(tmp_path / 'out.jsonl'),
+        output_file_filtered_out=str(tmp_path / 'rejected.jsonl'),
+        list_actions=['filter:a==1'],
+    )
+    assert [(writer.num_rows, writer.rows) for writer in writers] == [(1, None), (1, None)]
+    assert read_jsonl(tmp_path / 'rejected.jsonl') == [{'a': '2'}]
+
+def test_second_output_failure_keeps_the_first_output(csv_file: Path, tmp_path: Path):
+    """2つ目の出力先を開けないとき、1つ目の既存の出力を壊さないこと。"""
+    schema = tmp_path / 'schema.yaml'
+    schema.write_text('columns:\n  id:\n    required: true\n', encoding='utf-8')
+    output = tmp_path / 'out.jsonl'
+    output.write_text('precious', encoding='utf-8')
+    unwritable = str(tmp_path / 'no-such-directory' / 'other.jsonl')
+    with pytest.raises(FileNotFoundError, match='other.jsonl'):
+        convert(
+            input_files=[str(csv_file)],
+            output_file=str(output),
+            output_file_filtered_out=unwritable,
+        )
+    with pytest.raises(FileNotFoundError, match='other.jsonl'):
+        validate(
+            input_files=[str(csv_file)],
+            schema_path=str(schema),
+            output_valid=str(output),
+            output_invalid=unwritable,
+        )
+    assert output.read_text(encoding='utf-8') == 'precious'

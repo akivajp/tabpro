@@ -37,7 +37,6 @@ from . io import (
     get_loader,
     get_writer,
     raise_error_if_output_overlaps,
-    save,
 )
 
 from . console.views import Panel
@@ -99,7 +98,6 @@ def convert(
     progress.start()
     console = progress.console
     logger.info('input_files: %s', input_files)
-    row_list_filtered_out = []
     set_ignore_file_rows = set()
     # NOTE:
     #   実際にどの行の除外に使われたかを記録する。
@@ -137,6 +135,20 @@ def convert(
             output_file,
             progress=progress,
         )
+    # NOTE:
+    #   除外行も溜めずに書き出す。以前は全件をメモリに保持していたため、
+    #   除外行が多いと、入力の大きさに比例してメモリを消費していた。
+    writer_filtered_out = None
+    if output_file_filtered_out:
+        try:
+            writer_filtered_out = get_writer(
+                output_file_filtered_out,
+                progress=progress,
+            )
+        except BaseException:
+            if writer:
+                writer.abort()
+            raise
     num_stacked_rows = 0
     # NOTE:
     #   --pick に存在しない列を指定すると、以前は黙って出力が欠けていた
@@ -202,13 +214,13 @@ def convert(
                                 row.pop_staging()
                             if verbose:
                                 console.log('filtered out: ', row.flat)
-                            if output_file_filtered_out:
+                            if writer_filtered_out:
                                 # NOTE:
                                 #   以前は row.flat (単なる OrderedDict) を
                                 #   追加していたため、書き出し時に Writer が
                                 #   期待する Row の属性が無く AttributeError に
                                 #   なっていた。Row のまま渡す。
-                                row_list_filtered_out.append(row)
+                                writer_filtered_out.push_row(row)
                             continue
                         row = new_row
                     except Exception as e:
@@ -268,8 +280,9 @@ def convert(
         # NOTE:
         #   途中までの行だけの出力を残さず、既存の出力先も変えない。
         #   入力のパスを間違えただけで、前回の出力が空になっていた。
-        if writer:
-            writer.abort()
+        for opened_writer in [writer, writer_filtered_out]:
+            if opened_writer:
+                opened_writer.abort()
         raise
     console.log('total processed input rows: ', num_stacked_rows)
     if dict_unpicked and not no_warnings:
@@ -294,16 +307,12 @@ def convert(
         )
     if writer:
         writer.close()
-    if output_file_filtered_out:
+    if writer_filtered_out:
         # NOTE:
         #   除外行が 0 件でも空のファイルを出力する。
         #   以前は行が 1 件も除外されないとファイル自体を作らなかったため、
         #   ファイルの存在を前提にする後続のパイプラインが
         #   「除外が多かった日にだけ落ちる」不安定な挙動になっていた。
         console.log('saving filtered out to: ', output_file_filtered_out)
-        save(
-            row_list_filtered_out,
-            output_file_filtered_out,
-            progress=progress,
-        )
+        writer_filtered_out.close()
     progress.stop()
