@@ -3512,6 +3512,14 @@ def test_main_version_flag_prints_version_and_exits(monkeypatch, capsys):
     captured = capsys.readouterr()
     assert captured.out.startswith('tabpro v')
 
+def test_logs_do_not_mix_into_the_report(csv_file: Path):
+    '''
+    回帰テスト: aggregate -v のレポートを標準出力で受けても、ログが混ざらないこと。
+    '''
+    completed = run_tabpro('aggregate', '-v', csv_file.name, cwd=csv_file.parent)
+    assert json.loads(completed.stdout)['num_rows'] == 3
+    assert 'DEBUG' in completed.stderr
+
 def make_error_args_parser(handler):
     '''parse_and_run の検証用に、失敗する handler を持つパーサを組み立てる。'''
     parser = argparse.ArgumentParser()
