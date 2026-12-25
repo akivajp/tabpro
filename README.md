@@ -472,7 +472,7 @@ with `+`.
 | Option | Description |
 |---|---|
 | `--query-keys`, `--query`, `-Q` | Columns identifying a row (required) |
-| `--compare-keys`, `--compare`, `-C` | Columns to compare (default: all) |
+| `--compare-keys`, `--compare`, `-C` | Columns to compare (default: all). A column found in neither file is reported with a warning |
 | `--output-path`, `--output`, `-O` | Output file path |
 | `--limit` | Load only the first N rows of each input file (applies to both files) |
 | `--encoding` | Text encoding of CSV/TSV/JSON/JSONL input (default: auto-detected among UTF-8 (BOM tolerated), Shift-JIS and EUC-JP; an explicit value is used strictly) |

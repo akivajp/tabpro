@@ -4190,6 +4190,27 @@ def test_compare_reports_rows_without_compared_columns(tmp_path: Path):
     compare(str(left), str(right), str(output), query_keys=['id'], compare_keys=['n'])
     assert read_jsonl(output) == [{'-key': '1'}, {'+key': '3'}]
 
+def test_compare_warns_about_unknown_compare_columns(tmp_path: Path, capsys):
+    """
+    回帰テスト: どちらのファイルにも無い列を比べようとしたら警告すること。
+
+    以前は列名を間違えると、警告なしに「差分 0」になっていた。
+    """
+    left = write_file(tmp_path / 'left.csv', 'id,score\n1,10\n')
+    right = write_file(tmp_path / 'right.csv', 'id,score,extra\n1,20,x\n')
+    output = tmp_path / 'out.jsonl'
+    for keys, unfound in [
+        (['scoer', 'score'], "['scoer']"),
+        # NOTE: 片方にだけある列は差分として報告されるため、警告しない
+        (['score', 'extra'], None),
+    ]:
+        compare(str(left), str(right), str(output), query_keys=['id'], compare_keys=keys)
+        captured = capsys.readouterr()
+        merged = ' '.join((captured.out + captured.err).split())
+        assert ('warning: --compare column(s)' in merged) is (unfound is not None)
+        assert unfound is None or unfound in merged
+        assert len(read_jsonl(output)) == 1
+
 def test_sort_numeric_handles_nan_and_huge_integers(tmp_path: Path):
     """回帰テスト: NaN で並びが崩れず、長い整数の大小を区別すること。"""
     source = tmp_path / 'in.csv'

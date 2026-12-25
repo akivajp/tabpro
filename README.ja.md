@@ -437,7 +437,7 @@ tabpro compare [オプション] <ファイル1> <ファイル2> --query <キー
 | オプション | 説明 |
 |---|---|
 | `--query-keys`, `--query`, `-Q` | 行を特定する列（必須） |
-| `--compare-keys`, `--compare`, `-C` | 比べる列（既定はすべて） |
+| `--compare-keys`, `--compare`, `-C` | 比べる列（既定はすべて）。どちらのファイルにも無い列は警告する |
 | `--output-path`, `--output`, `-O` | 出力ファイル |
 
 ## アクション
