@@ -650,7 +650,8 @@ process:
   given, it is used strictly: no fallback, a wrong value stays an error.
 - **Excel cells cannot hold everything.** Integers of more than 15 digits are
   written as text, because an Excel number would change their last digits. Text
-  longer than 32,767 characters is truncated, with a warning.
+  longer than 32,767 characters is truncated, with a warning. A value that
+  starts with `=` is written as text, not as a formula.
 - **Duplicate column names in a CSV/TSV/Excel header resolve last-wins.**
   If the same name appears twice, the later column's values shadow the
   earlier ones and the earlier values are silently unavailable. To address
