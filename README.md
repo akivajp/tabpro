@@ -60,7 +60,8 @@ warning: book.xlsx has 3 sheets; reading only 'first' and skipping
 order, recording which sheet each row came from in the staging area. Both are
 accepted by `convert`, `aggregate` and `validate`. Nested JSON values are flattened to dot-separated columns when
 written to CSV/TSV/Excel (`user.name`), and rebuilt into nested objects when
-written back to JSON/JSON Lines.
+written back to JSON/JSON Lines. A dot at the start or the end of a column name,
+or next to another dot, does not nest: `No.` and `.NET` stay as they are.
 
 Rows need not all have the same columns, whether they come from JSON or from
 several input files. In a CSV or TSV output, columns missing from the first row

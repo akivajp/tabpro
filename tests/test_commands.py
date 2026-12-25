@@ -3921,6 +3921,47 @@ def test_loader_asks_for_the_encoding_of_utf16(tmp_path: Path, encoding: str):
     rows = [dict(row.items()) for row in Loader(str(source), quiet=True, encoding='utf-16')]
     assert rows == [{'id': '1', 'name': 'あ'}]
 
+# --- ドットを含む列名 -----------------------------------------------------
+
+def test_dots_without_a_name_on_both_sides_do_not_nest(tmp_path: Path):
+    """回帰テスト: 列名 'No.' が JSON で {"No": {"": ...}} にならないこと。"""
+    header = ['No.', '.NET', 'etc...', 'user.name', 'user.no.', 'No']
+    source = write_file(
+        tmp_path / 'in.csv', ','.join(header) + '\n1,2,3,4,5,6\n',
+    )
+    output = tmp_path / 'out.jsonl'
+    convert(input_files=[str(source)], output_file=str(output))
+    assert read_jsonl(output) == [{
+        'No.': '1', '.NET': '2', 'etc...': '3',
+        'user': {'name': '4', 'no.': '5'}, 'No': '6',
+    }]
+    back = tmp_path / 'back.csv'
+    convert(input_files=[str(output)], output_file=str(back))
+    assert back.read_text(encoding='utf-8') == source.read_text(encoding='utf-8')
+
+def test_columns_with_a_trailing_dot_work_in_every_step(tmp_path: Path):
+    """アクション・--pick・merge・compare で、'No.' や '.NET' を使えること。"""
+    source = write_file(tmp_path / 'in.csv', 'No.,No,.NET\n1,a,x\n2,b,y\n')
+    output = tmp_path / 'out.jsonl'
+    convert(
+        input_files=[str(source)], output_file=str(output),
+        list_actions=['cast:No.:as=int', 'filter:No.>1', 'assign:.NET', 'assign-format:s={No.}{.NET}'],
+        list_pick_columns=['No.', '.NET', 's'],
+    )
+    assert read_jsonl(output) == [{'No.': 2, '.NET': 'y', 's': '2y'}]
+    # NOTE: 'No' を外しても、別の列の 'No.' は残る
+    omitted = tmp_path / 'omitted.csv'
+    convert(input_files=[str(source)], output_file=str(omitted), list_actions=['omit:No'])
+    assert omitted.read_text(encoding='utf-8') == 'No.,.NET\n1,x\n2,y\n'
+    new = write_file(tmp_path / 'new.csv', 'No.,No\n2,c\n')
+    merged = tmp_path / 'merged.jsonl'
+    merge([str(source)], [str(new)], keys=['No.'], output_base_data_file=str(merged))
+    assert [row['No'] for row in read_jsonl(merged)] == ['a', 'c']
+    diff = tmp_path / 'diff.jsonl'
+    changed = write_file(tmp_path / 'changed.csv', 'No,No.\na,1\nb,3\n')
+    compare(str(source), str(changed), str(diff), query_keys=['No'], compare_keys=['No.'])
+    assert read_jsonl(diff) == [{'key': 'b', 'diff': {'-No.': '2', '+No.': '3'}}]
+
 # --- 入力の境界 -----------------------------------------------------------
 
 def test_csv_reads_very_long_fields(tmp_path: Path):
