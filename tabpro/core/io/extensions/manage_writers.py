@@ -75,9 +75,8 @@ def save(
     output_file: str,
     progress: Progress | None = None,
 ):
-    writer = get_writer(output_file, progress=progress)
-    writer.push_rows(rows)
-    writer.close()
+    with get_writer(output_file, progress=progress) as writer:
+        writer.push_rows(rows)
 
 def raise_error_if_output_overlaps(
     outputs: list[tuple[str | None, str]],

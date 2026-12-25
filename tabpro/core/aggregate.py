@@ -21,6 +21,7 @@ from . progress import Progress
 from . io import (
     get_loader,
 )
+from . io.writer import ReplacingFile
 
 from . console.views import (
     Panel,
@@ -474,8 +475,13 @@ def aggregate(
             ensure_ascii=False,
         )
         if output_file:
-            with open(output_file, 'w', encoding='utf-8') as f:
-                f.write(json_output)
+            output = ReplacingFile(output_file, 'w', encoding='utf-8')
+            try:
+                output.fobj.write(json_output)
+            except BaseException:
+                output.discard()
+                raise
+            output.commit()
         else:
             # NOTE: output redirection
             print(json_output)

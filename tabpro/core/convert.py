@@ -37,6 +37,7 @@ from . io import (
     get_loader,
     get_writer,
     raise_error_if_output_overlaps,
+    save,
 )
 
 from . console.views import Panel
@@ -147,121 +148,129 @@ def convert(
         pick_config.source for pick_config in config.pick
     ]
     dict_unpicked: dict[str, set[str]] = {}
-    for input_file in input_files:
-        if not os.path.exists(input_file):
-            raise FileNotFoundError(f'File not found: {input_file}')
-        base_name = os.path.basename(input_file)
-        loader = get_loader(
-            input_file,
-            no_header=no_header,
-            progress=progress,
-            sheet=sheet,
-            all_sheets=all_sheets,
-            limit=limit,
-            encoding=encoding,
-        )
-        # NOTE: ファイルごとに「1行も出現しなかった picked 列」を集める
-        set_unfound_picked_sources = set(list_picked_sources)
-        num_rows_in_file = 0
-        for index, row in enumerate(loader):
-            file_row_index = f'{input_file}:{index}'
-            if file_row_index in set_ignore_file_rows:
-                set_matched_ignore_file_rows.add(file_row_index)
-                continue
-            short_file_row_index = f'{base_name}:{index}'
-            if short_file_row_index in set_ignore_file_rows:
-                set_matched_ignore_file_rows.add(short_file_row_index)
-                continue
-            # NOTE:
-            #   入力値の記録には、ローダーが付与した由来情報 (__sheet__ など) を
-            #   含めない。clone() では staging ごと複製されてしまい、
-            #   __input__ や __values__ にシート名が混入する。
-            orig_row = Row()
-            for column in row.keys():
-                orig_row[column] = row[column]
-            # NOTE:
-            #   既に由来情報を持つ行は上書きしない (中間ファイルを何段経由しても
-            #   最初の入力ファイルの何行目かを保つため)。
-            #   判定には __file__ の有無を用いる。__staging__ 全体の有無で見ると、
-            #   ローダーが付与した __sheet__ だけで由来情報が設定されなくなる。
-            if FILE_FIELD not in row.staging:
-                row.staging[FILE_FIELD] = input_file
-                row.staging[FILE_ROW_INDEX_FIELD] = file_row_index
-                row.staging[ROW_INDEX_FIELD] = index
-                row.staging[INPUT_FIELD] = orig_row.nested
-                if loader.extension in ['.csv', '.tsv', '.xls', '.xlsx'] and not no_header:
-                    for key_index, (key, value) in enumerate(orig_row.flat.items()):
-                        row.staging[f'{INPUT_FIELD}.__values__.{key_index}'] = value
-            if config.actions:
-                try:
-                    new_row = do_actions(global_status, row, config.actions)
-                    if new_row is None:
-                        if not output_debug:
-                            row.pop_staging()
-                        if verbose:
-                            console.log('filtered out: ', row.flat)
-                        if output_file_filtered_out:
-                            # NOTE:
-                            #   以前は row.flat (単なる OrderedDict) を
-                            #   追加していたため、書き出し時に Writer が
-                            #   期待する Row の属性が無く AttributeError に
-                            #   なっていた。Row のまま渡す。
-                            row_list_filtered_out.append(row)
-                        continue
-                    row = new_row
-                except Exception as e:
-                    if verbose:
-                        #console.log('error in row index: ', index)
-                        logger.error('error in row index: ', index)
-                    raise e
-            if config.pick:
+    try:
+        for input_file in input_files:
+            if not os.path.exists(input_file):
+                raise FileNotFoundError(f'File not found: {input_file}')
+            base_name = os.path.basename(input_file)
+            loader = get_loader(
+                input_file,
+                no_header=no_header,
+                progress=progress,
+                sheet=sheet,
+                all_sheets=all_sheets,
+                limit=limit,
+                encoding=encoding,
+            )
+            # NOTE: ファイルごとに「1行も出現しなかった picked 列」を集める
+            set_unfound_picked_sources = set(list_picked_sources)
+            num_rows_in_file = 0
+            for index, row in enumerate(loader):
+                file_row_index = f'{input_file}:{index}'
+                if file_row_index in set_ignore_file_rows:
+                    set_matched_ignore_file_rows.add(file_row_index)
+                    continue
+                short_file_row_index = f'{base_name}:{index}'
+                if short_file_row_index in set_ignore_file_rows:
+                    set_matched_ignore_file_rows.add(short_file_row_index)
+                    continue
                 # NOTE:
-                #   remap と同じ row.search() で列の存否を調べる
-                #   (staging 側にしか無い列も拾える)。
-                #   全て見つかった後は set が空になるため、走査は止まる。
-                if set_unfound_picked_sources:
-                    for picked_source in list(set_unfound_picked_sources):
-                        _, found = row.search(picked_source)
-                        if found:
-                            set_unfound_picked_sources.discard(picked_source)
-                row = remap_columns(row, config.pick)
-            if writer is None:
-                if sys.stdout.isatty():
-                    if num_stacked_rows == 0:
-                        console.print(
-                            Panel(
-                                row.nested,
-                                title='First Row',
-                            )
-                        )
-            if not output_debug:
-                row.pop_staging()
-            if writer:
-                try:
-                    writer.push_row(row)
-                except ValueError as e:
+                #   入力値の記録には、ローダーが付与した由来情報 (__sheet__ など) を
+                #   含めない。clone() では staging ごと複製されてしまい、
+                #   __input__ や __values__ にシート名が混入する。
+                orig_row = Row()
+                for column in row.keys():
+                    orig_row[column] = row[column]
+                # NOTE:
+                #   既に由来情報を持つ行は上書きしない (中間ファイルを何段経由しても
+                #   最初の入力ファイルの何行目かを保つため)。
+                #   判定には __file__ の有無を用いる。__staging__ 全体の有無で見ると、
+                #   ローダーが付与した __sheet__ だけで由来情報が設定されなくなる。
+                if FILE_FIELD not in row.staging:
+                    row.staging[FILE_FIELD] = input_file
+                    row.staging[FILE_ROW_INDEX_FIELD] = file_row_index
+                    row.staging[ROW_INDEX_FIELD] = index
+                    row.staging[INPUT_FIELD] = orig_row.nested
+                    if loader.extension in ['.csv', '.tsv', '.xls', '.xlsx'] and not no_header:
+                        for key_index, (key, value) in enumerate(orig_row.flat.items()):
+                            row.staging[f'{INPUT_FIELD}.__values__.{key_index}'] = value
+                if config.actions:
+                    try:
+                        new_row = do_actions(global_status, row, config.actions)
+                        if new_row is None:
+                            if not output_debug:
+                                row.pop_staging()
+                            if verbose:
+                                console.log('filtered out: ', row.flat)
+                            if output_file_filtered_out:
+                                # NOTE:
+                                #   以前は row.flat (単なる OrderedDict) を
+                                #   追加していたため、書き出し時に Writer が
+                                #   期待する Row の属性が無く AttributeError に
+                                #   なっていた。Row のまま渡す。
+                                row_list_filtered_out.append(row)
+                            continue
+                        row = new_row
+                    except Exception as e:
+                        if verbose:
+                            #console.log('error in row index: ', index)
+                            logger.error('error in row index: ', index)
+                        raise e
+                if config.pick:
                     # NOTE:
-                    #   csv.DictWriter の素のメッセージ
-                    #   ("dict contains fields not in fieldnames: ...")
-                    #   には行の出自が無いため、異常データの特定に
-                    #   一手間必要だった。ここでなら入力ファイルと
-                    #   行番号が分かるので、メッセージに付け足す。
-                    #   (JSON のような全行溜め込み型の writer は
-                    #   close 時に書き出すため対象外)
-                    raise ValueError(
-                        f'{e} (while writing input row {index + 1} '
-                        f'of {input_file})'
-                    ) from e
-            else:
-                pass
-            num_stacked_rows += 1
-            num_rows_in_file += 1
+                    #   remap と同じ row.search() で列の存否を調べる
+                    #   (staging 側にしか無い列も拾える)。
+                    #   全て見つかった後は set が空になるため、走査は止まる。
+                    if set_unfound_picked_sources:
+                        for picked_source in list(set_unfound_picked_sources):
+                            _, found = row.search(picked_source)
+                            if found:
+                                set_unfound_picked_sources.discard(picked_source)
+                    row = remap_columns(row, config.pick)
+                if writer is None:
+                    if sys.stdout.isatty():
+                        if num_stacked_rows == 0:
+                            console.print(
+                                Panel(
+                                    row.nested,
+                                    title='First Row',
+                                )
+                            )
+                if not output_debug:
+                    row.pop_staging()
+                if writer:
+                    try:
+                        writer.push_row(row)
+                    except ValueError as e:
+                        # NOTE:
+                        #   csv.DictWriter の素のメッセージ
+                        #   ("dict contains fields not in fieldnames: ...")
+                        #   には行の出自が無いため、異常データの特定に
+                        #   一手間必要だった。ここでなら入力ファイルと
+                        #   行番号が分かるので、メッセージに付け足す。
+                        #   (JSON のような全行溜め込み型の writer は
+                        #   close 時に書き出すため対象外)
+                        raise ValueError(
+                            f'{e} (while writing input row {index + 1} '
+                            f'of {input_file})'
+                        ) from e
+                else:
+                    pass
+                num_stacked_rows += 1
+                num_rows_in_file += 1
+            # NOTE:
+            #   このファイルで1行も出現しなかった picked 列を記録する。
+            #   空入力 (行が1件も無い) の場合は全ての picked 列がここに残るが、
+            #   出力も空なので警告しない。
+            if config.pick and num_rows_in_file > 0 and set_unfound_picked_sources:
+                dict_unpicked[input_file] = set_unfound_picked_sources
+    except BaseException:
         # NOTE:
-        #   このファイルで1行も出現しなかった picked 列を記録する。
-        #   空入力 (行が1件も無い) の場合は全ての picked 列がここに残るが、
-        #   出力も空なので警告しない。
-        if config.pick and num_rows_in_file > 0 and set_unfound_picked_sources:
-            dict_unpicked[input_file] = set_unfound_picked_sources
+        #   途中までの行だけの出力を残さず、既存の出力先も変えない。
+        #   入力のパスを間違えただけで、前回の出力が空になっていた。
+        if writer:
+            writer.abort()
+        raise
     console.log('total processed input rows: ', num_stacked_rows)
     if dict_unpicked and not no_warnings:
         for unpicked_input_file, unfound in dict_unpicked.items():
@@ -292,10 +301,9 @@ def convert(
         #   ファイルの存在を前提にする後続のパイプラインが
         #   「除外が多かった日にだけ落ちる」不安定な挙動になっていた。
         console.log('saving filtered out to: ', output_file_filtered_out)
-        writer = get_writer(
+        save(
+            row_list_filtered_out,
             output_file_filtered_out,
             progress=progress,
         )
-        writer.push_rows(row_list_filtered_out)
-        writer.close()
     progress.stop()

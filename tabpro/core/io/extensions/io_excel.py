@@ -182,6 +182,8 @@ def load_xls(
 
 @register_writer('.xlsx')
 class ExcelWriter(BaseWriter):
+    binary = True
+
     def __init__(
         self,
         target: str,
@@ -200,5 +202,6 @@ class ExcelWriter(BaseWriter):
         #   以前は rows が空だと書き出し自体がスキップされ、
         #   出力ファイルが作られないまま終わっていた。
         df = pd.DataFrame([row.flat for row in self.rows])
-        df.to_excel(self.target, index=False)
-        self.finished = True
+        self._open()
+        df.to_excel(self.fobj, index=False, engine='openpyxl')
+

@@ -131,11 +131,11 @@ def sort(
                 border_style='green',
             ))
     elif output_file:
-        writer = get_writer(
+        # NOTE: 途中で失敗した場合は書きかけを捨て、既存の出力先を残す
+        with get_writer(
             output_file,
             progress=progress,
-        )
-        for key, row in all_input_row_items:
-            writer.push_row(row)
-        writer.close()
+        ) as writer:
+            for key, row in all_input_row_items:
+                writer.push_row(row)
     progress.stop()

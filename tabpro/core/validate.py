@@ -597,11 +597,16 @@ def validate(
                     #   捨ててはならない違反情報とは性質が逆であるため。
                     row[VIOLATIONS_FIELD] = violations
                     writer_invalid.push_row(row)
-    finally:
-        if writer_valid:
-            writer_valid.close()
-        if writer_invalid:
-            writer_invalid.close()
+    except BaseException:
+        # NOTE: 途中までの行だけの出力を、検査を終えたもののように残さない
+        for writer in [writer_valid, writer_invalid]:
+            if writer:
+                writer.abort()
+        raise
+    if writer_valid:
+        writer_valid.close()
+    if writer_invalid:
+        writer_invalid.close()
     result.unknown_columns = state.unknown_columns
     if report_file:
         console.log('writing report into: ', report_file)

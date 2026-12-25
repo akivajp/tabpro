@@ -2,6 +2,10 @@
 Base class for writing data to a file.
 '''
 
+import os
+import secrets
+import shutil
+
 from typing import (
     IO,
 )
@@ -17,11 +21,91 @@ from ..progress import (
 )
 
 
+class ReplacingFile:
+    '''
+    書き終えてから出力先を置き換えるファイル。
+
+    出力先と同じディレクトリの一時ファイルに書き、commit() で置き換える。
+    出力先を直接開くと、処理の途中で失敗したときに、
+    既にあった出力ファイルの中身が失われるため。
+
+    NOTE:
+        置き換えられない出力先 (デバイスなどの特殊ファイル、
+        ハードリンクされたファイル、他人が所有するファイル、
+        新しいファイルを作れないディレクトリ) には、直接書き込む。
+    '''
+    def __init__(
+        self,
+        target: str,
+        mode: str = 'w',
+        **kwargs,
+    ):
+        # NOTE: シンボリックリンク自体は残し、リンク先を置き換える
+        self.path = os.path.realpath(target)
+        self.temp_path: str | None = None
+        fobj: IO | None = None
+        if self._is_replaceable():
+            temp_path = os.path.join(
+                os.path.dirname(self.path),
+                f'.{os.path.basename(self.path)}.{secrets.token_hex(4)}.tmp',
+            )
+            try:
+                fobj = open(temp_path, mode.replace('w', 'x'), **kwargs)
+                self.temp_path = temp_path
+            except OSError:
+                # NOTE: 直接開き直し、開けなければ本来の出力先のエラーを伝える
+                pass
+        if fobj is None:
+            fobj = open(target, mode, **kwargs)
+        self.fobj: IO = fobj
+
+    def _is_replaceable(self) -> bool:
+        '''出力先を別のファイルで置き換えてよいかを判定する。'''
+        if not os.path.exists(self.path):
+            return True
+        if not os.path.isfile(self.path):
+            return False
+        # NOTE: 書き込みを禁じられたファイルを置き換えてしまわないよう、先に開いてみる
+        with open(self.path, 'r+b'):
+            pass
+        status = os.stat(self.path)
+        if status.st_nlink > 1:
+            return False
+        return not hasattr(os, 'geteuid') or status.st_uid == os.geteuid()
+
+    def commit(self) -> None:
+        '''書き込みを終え、出力先を置き換える。'''
+        try:
+            self.fobj.close()
+            if self.temp_path is not None:
+                if os.path.exists(self.path):
+                    shutil.copymode(self.path, self.temp_path)
+                os.replace(self.temp_path, self.path)
+                self.temp_path = None
+        except BaseException:
+            self.discard()
+            raise
+
+    def discard(self) -> None:
+        '''書きかけの内容を捨てる。出力先は元のまま残る。'''
+        try:
+            self.fobj.close()
+        except OSError:
+            # NOTE: 空き容量の不足などで閉じられなくても、一時ファイルは消す
+            pass
+        if self.temp_path is not None:
+            if os.path.exists(self.temp_path):
+                os.remove(self.temp_path)
+            self.temp_path = None
+
+
 class BaseWriter:
     # NOTE:
     #   csv モジュールは書き込み先を newline='' で開くことを要求するため、
     #   サブクラスから上書きできるようにしている。
     newline: str | None = None
+    # NOTE: Excel のようなバイナリ形式では True にする
+    binary: bool = False
 
     def __init__(
         self,
@@ -45,6 +129,7 @@ class BaseWriter:
         self.rows: list[Row] | None = None
         self.num_rows: int = 0
         self.fobj: IO | None = None
+        self.output: ReplacingFile | None = None
         self.finished: bool = False
         self.progress: Progress | None = progress
         self.task_id: TaskID | None = None
@@ -56,9 +141,13 @@ class BaseWriter:
     def _open(self):
         if self.fobj:
             return
-        self.fobj = open(
-            self.target, 'w', encoding=self.encoding, newline=self.newline,
-        )
+        if self.binary:
+            self.output = ReplacingFile(self.target, 'wb')
+        else:
+            self.output = ReplacingFile(
+                self.target, 'w', encoding=self.encoding, newline=self.newline,
+            )
+        self.fobj = self.output.fobj
         if self.streaming:
             if self.progress:
                 if self.task_id is None:
@@ -114,24 +203,46 @@ class BaseWriter:
         #   rows が空リスト (または1行も追加されなかった None) の場合も
         #   書き出しを行う。真偽判定にすると空入力で _write_all_rows が
         #   呼ばれず、出力ファイル自体が作られないまま終わっていた。
-        if not self.streaming:
-            if self.rows is None:
-                self.rows = []
-            if not self.quiet:
-                console = self._get_console()
-                console.log(f'writing {len(self.rows)} rows into: ', self.target)
-            self._write_all_rows()
+        try:
+            if not self.streaming:
+                if self.rows is None:
+                    self.rows = []
+                if not self.quiet:
+                    console = self._get_console()
+                    console.log(f'writing {len(self.rows)} rows into: ', self.target)
+                self._write_all_rows()
+        except BaseException:
+            self.abort()
+            raise
         self.finished = True
-        if self.fobj:
-            self.fobj.close()
-            self.fobj = None
+        self.fobj = None
+        if self.output:
+            self.output.commit()
         return
+
+    def abort(self):
+        '''
+        書き出しを取りやめる。書きかけの内容は捨て、既存の出力先は変えない。
+
+        NOTE:
+            取りやめずに放置すると、__del__ から close() が呼ばれ、
+            途中までの行だけの出力が完成品のように残ってしまう。
+        '''
+        if self.finished:
+            return
+        self.finished = True
+        self.fobj = None
+        if self.output:
+            self.output.discard()
     
     def __enter__(self):
         return self
     
     def __exit__(self, exc_type, exc_value, traceback):
-        self.close()
+        if exc_type is not None:
+            self.abort()
+        else:
+            self.close()
         return False
     
     def __del__(self):

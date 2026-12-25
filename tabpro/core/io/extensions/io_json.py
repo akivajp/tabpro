@@ -173,6 +173,3 @@ class JsonWriter(BaseWriter):
         rows = [row.nested for row in self.rows]
         if self.fobj:
             self.fobj.write(json.dumps(rows, indent=2, ensure_ascii=False))
-            self.fobj.close()
-        self.fobj = None
-        self.finished = True

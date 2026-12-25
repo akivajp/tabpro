@@ -124,5 +124,3 @@ class JsonLinesWriter(BaseWriter):
         if self.rows:
             for row in self.rows:
                 self._write_row(row)
-        if self.fobj:
-            self.fobj.close()

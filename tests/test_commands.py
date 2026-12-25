@@ -9,6 +9,7 @@
 import argparse
 import csv
 import json
+import os
 import shutil
 import subprocess
 
@@ -3638,3 +3639,101 @@ def test_cli_unicode_decode_error_shows_encoding_hint(monkeypatch, capsys):
     assert exc_info.value.code == 2
     captured = capsys.readouterr()
     assert '--encoding' in captured.err
+
+# --- 失敗したときに既存の出力を失わないこと -----------------------------
+
+def leftover_files(directory: Path) -> list[str]:
+    """一時ファイルが残っていないかを調べる。"""
+    return [path.name for path in directory.iterdir() if path.name.endswith('.tmp')]
+
+@pytest.mark.parametrize('name', ['out.csv', 'out.json', 'out.jsonl', 'out.xlsx'])
+def test_convert_failure_keeps_the_existing_output(tmp_path: Path, name: str):
+    """
+    回帰テスト: 失敗した変換が、既存の出力ファイルを壊さないこと。
+
+    以前は入力のパスを間違えただけで既存の出力が空になり、途中の行で
+    失敗すると、そこまでの行だけの出力が完成品のように残っていた。
+    """
+    output = tmp_path / name
+    output.write_bytes(b'precious')
+    with pytest.raises(FileNotFoundError):
+        convert(input_files=[str(tmp_path / 'missing.csv')], output_file=str(output))
+    assert output.read_bytes() == b'precious'
+
+    source = tmp_path / 'in.csv'
+    source.write_text('a\n1\nx\n', encoding='utf-8')
+    with pytest.raises(ValueError):
+        convert(
+            input_files=[str(source)],
+            output_file=str(output),
+            list_actions=['cast:a=a:as=int'],
+        )
+    assert output.read_bytes() == b'precious'
+    assert leftover_files(tmp_path) == []
+
+def test_convert_failure_leaves_no_partial_output(tmp_path: Path):
+    """回帰テスト: 途中で失敗したとき、途中までの出力を作らないこと。"""
+    source = tmp_path / 'in.csv'
+    source.write_text('a\n1\nx\n', encoding='utf-8')
+    for name in ['out.json', 'out.jsonl']:
+        with pytest.raises(ValueError):
+            convert(
+                input_files=[str(source)],
+                output_file=str(tmp_path / name),
+                list_actions=['cast:a=a:as=int'],
+            )
+    assert [path.name for path in tmp_path.iterdir()] == ['in.csv']
+
+def test_sort_in_place_failure_keeps_the_input(tmp_path: Path):
+    """
+    回帰テスト: 入力と同じパスへの sort が失敗しても、入力を失わないこと。
+
+    対になっていないサロゲートは UTF-8 にできず、書き込みの途中で失敗する。
+    """
+    source = tmp_path / 'in.jsonl'
+    source.write_text('{"a": 2, "b": "\\ud800"}\n{"a": 1}\n', encoding='utf-8')
+    before = source.read_bytes()
+    with pytest.raises(ValueError):
+        sort(input_files=[str(source)], sort_keys=['a'], output_file=str(source))
+    assert source.read_bytes() == before
+    assert leftover_files(tmp_path) == []
+
+def test_validate_failure_keeps_the_existing_outputs(tmp_path: Path):
+    """回帰テスト: 検査が途中で止まったとき、既存の出力を残すこと。"""
+    source = tmp_path / 'in.csv'
+    source.write_text('id\n1\n2,3\n', encoding='utf-8')
+    schema = tmp_path / 'schema.yaml'
+    schema.write_text('columns:\n  id:\n    required: true\n', encoding='utf-8')
+    valid = tmp_path / 'valid.jsonl'
+    valid.write_text('precious', encoding='utf-8')
+    with pytest.raises(ValueError):
+        validate(
+            input_files=[str(source)],
+            schema_path=str(schema),
+            output_valid=str(valid),
+        )
+    assert valid.read_text(encoding='utf-8') == 'precious'
+
+@pytest.mark.skipif(os.name == 'nt', reason='POSIX の権限とリンクを前提とする')
+def test_output_keeps_permissions_and_links(tmp_path: Path, csv_file: Path):
+    """出力の置き換えが、権限・シンボリックリンク・ハードリンクを保つこと。"""
+    real = tmp_path / 'real.jsonl'
+    real.write_text('old', encoding='utf-8')
+    real.chmod(0o640)
+    link = tmp_path / 'link.jsonl'
+    link.symlink_to(real)
+    convert(input_files=[str(csv_file)], output_file=str(link))
+    assert link.is_symlink()
+    assert len(read_jsonl(real)) == 3
+    assert real.stat().st_mode & 0o777 == 0o640
+
+    hard = tmp_path / 'hard.jsonl'
+    os.link(real, hard)
+    convert(input_files=[str(csv_file)], output_file=str(hard), limit=1)
+    assert len(read_jsonl(real)) == 1
+
+    if os.geteuid() != 0:
+        real.chmod(0o440)
+        with pytest.raises(PermissionError):
+            convert(input_files=[str(csv_file)], output_file=str(real))
+        assert len(read_jsonl(real)) == 1
