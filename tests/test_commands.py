@@ -3983,3 +3983,35 @@ def test_sqlalchemy_errors_are_reported_as_value_errors(tmp_path: Path):
     ]:
         with pytest.raises(ValueError):
             list(iter_sqlalchemy_rows(url, 'SELECT x FROM missing_table'))
+
+# --- .dbq の接続先 ---------------------------------------------------------
+
+@pytest.mark.parametrize('name', ['a#b.db', 'a?b.db', 'a%20b.db'])
+def test_dbq_opens_paths_with_special_characters(tmp_path: Path, monkeypatch, name: str):
+    """回帰テスト: 記号を含むパスのデータベースを読み、余計なファイルを作らないこと。"""
+    import sqlite3
+    if os.name == 'nt' and '?' in name:
+        pytest.skip('Windows ではファイル名に使えない')
+    monkeypatch.chdir(tmp_path)
+    connection = sqlite3.connect(name)
+    connection.execute('CREATE TABLE t (id INTEGER)')
+    connection.execute('INSERT INTO t VALUES (1)')
+    connection.commit()
+    connection.close()
+    Path('q.dbq').write_text(
+        f'url: "sqlite:///{name}"\nquery: SELECT id FROM t\n', encoding='utf-8',
+    )
+    rows = [dict(row.items()) for row in Loader('q.dbq', quiet=True)]
+    assert rows == [{'id': 1}]
+    assert sorted(path.name for path in tmp_path.iterdir()) == sorted([name, 'q.dbq'])
+
+@pytest.mark.parametrize('url', [
+    'postgresql://user:se/cret@host/db',
+    'postgresql://user:se@cret@host/db',
+    'mysql://host/db?user=u&password=secret',
+])
+def test_mask_url_hides_unescaped_passwords(url: str):
+    """回帰テスト: 記号を含むパスワードがログに残らないこと。"""
+    masked = mask_url(url)
+    assert 'cret' not in masked
+    assert 'host/db' in masked

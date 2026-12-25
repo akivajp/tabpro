@@ -10,6 +10,7 @@
 import os
 import re
 import sqlite3
+import urllib.parse
 
 from collections import OrderedDict
 from typing import (
@@ -159,7 +160,10 @@ def iter_sqlite_rows(
     if not os.path.exists(path):
         raise FileNotFoundError(f'Database file not found: {path}')
     # NOTE: mode=ro で開くことで、書き込みを SQLite 側でも拒否させる
-    uri = f'file:{path}?mode=ro'
+    # NOTE:
+    #   '#' や '?' を含むパスをそのまま埋め込むと、そこでパスが切れて
+    #   mode=ro も無視され、別名の空のデータベースが作られていた。
+    uri = f'file:{urllib.parse.quote(path)}?mode=ro'
     connection = sqlite3.connect(uri, uri=True)
     try:
         cursor = connection.execute(query)
@@ -275,4 +279,11 @@ def mask_url(
     url: str,
 ) -> str:
     '''接続 URL から認証情報を伏せた表示用の文字列を作る。'''
-    return re.sub(r'://[^/@]*@', '://***@', url)
+    if url.startswith('sqlite://'):
+        # NOTE: 認証情報を持たず、パスに '@' を含みうる
+        return url
+    # NOTE:
+    #   パスワードには '/' や '@' がそのまま書かれることもあるため、
+    #   最後の '@' までを伏せる。
+    masked = re.sub(r'://.*@', '://***@', url, flags=re.S)
+    return re.sub(r'(?i)([?&](?:password|passwd|pwd)=)[^&]*', r'\1***', masked)
