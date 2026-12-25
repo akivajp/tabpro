@@ -14,6 +14,7 @@ from . progress import Progress
 from .. logging import logger
 
 from . config import (
+    Config,
     setup_config,
     setup_pick_with_args,
 )
@@ -22,6 +23,7 @@ from . constants import (
     ROW_INDEX_FIELD,
     FILE_ROW_INDEX_FIELD,
     INPUT_FIELD,
+    STAGING_FIELD,
 )
 
 from .actions import (
@@ -32,6 +34,7 @@ from .actions import (
 
 from .actions.types import (
     GlobalStatus,
+    OmitConfig,
 )
 
 from . io import (
@@ -72,6 +75,54 @@ def raise_error_if_output_overlaps_input(
         ],
         input_files=input_files,
     )
+
+def get_header_columns(
+    input_columns: list[str],
+    config: Config,
+) -> list[str]:
+    '''
+    1行も出力しない場合に、見出しとして書く列名を求める。
+
+    行があれば出力されるはずの列に合わせる。アクションの結果は
+    --pick しない限り出力されないため、入力の列から --pick か
+    omit の分だけを変える。
+
+    Args:
+        input_columns: 入力の列名。
+        config: 変換の設定。
+
+    Returns:
+        見出しにする列名。
+    '''
+    def is_child(column: str, parent: str) -> bool:
+        # NOTE: 'No.' は 'No' の下の列ではなく、別の列とみなす
+        return column.startswith(f'{parent}.') and column != f'{parent}.'
+    # NOTE: 見出しに同じ列名が2つあっても、出力の列は1つになる
+    columns = [
+        column for column in dict.fromkeys(input_columns)
+        if not column.startswith(f'{STAGING_FIELD}.')
+    ]
+    if config.pick:
+        picked = []
+        for pick in config.pick:
+            # NOTE: オブジェクトの列は、入れ子の列に展開して出力される
+            children = [
+                pick.target + column[len(pick.source):] for column in columns
+                if is_child(column, pick.source)
+            ]
+            picked.extend(children or [pick.target])
+        return list(dict.fromkeys(picked))
+    omitted = tuple(
+        action.field for action in config.actions
+        if isinstance(action, OmitConfig)
+    )
+    return [
+        column for column in columns
+        if not any(
+            column == field or is_child(column, field)
+            for field in omitted
+        )
+    ]
 
 def convert(
     input_files: list[str],
@@ -151,6 +202,8 @@ def convert(
                 writer.abort()
             raise
     num_stacked_rows = 0
+    # NOTE: 1行も出力しない場合に見出しだけを書くため、入力の列を覚えておく
+    input_columns: list[str] | None = None
     # NOTE:
     #   --pick に存在しない列を指定すると、以前は黙って出力が欠けていた
     #   (タイポに気づかないまま納品物ができる)。ただし複数ファイル連結時は
@@ -179,6 +232,9 @@ def convert(
             set_unfound_picked_sources = set(list_picked_sources)
             num_rows_in_file = 0
             for index, row in enumerate(loader):
+                if input_columns is None:
+                    # NOTE: 見出しの無い Excel では、列名が整数になる
+                    input_columns = [str(column) for column in row.keys()]
                 file_row_index = f'{input_file}:{index}'
                 if file_row_index in set_ignore_file_rows:
                     set_matched_ignore_file_rows.add(file_row_index)
@@ -271,6 +327,8 @@ def convert(
                     pass
                 num_stacked_rows += 1
                 num_rows_in_file += 1
+            if input_columns is None:
+                input_columns = loader.columns
             # NOTE:
             #   このファイルで1行も出現しなかった picked 列を記録する。
             #   空入力 (行が1件も無い) の場合は全ての picked 列がここに残るが、
@@ -307,6 +365,13 @@ def convert(
             f'{sorted(set_unmatched_ignore_file_rows)}[/yellow]'
         )
     if writer:
+        if num_stacked_rows == 0:
+            # NOTE:
+            #   全行が除外されると、CSV が見出しの無い 0 バイトになり、
+            #   後続の処理が列を見つけられずに落ちていた。
+            writer.write_header_only(
+                get_header_columns(input_columns or [], config)
+            )
         writer.close()
     if writer_filtered_out:
         # NOTE:

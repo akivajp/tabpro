@@ -212,6 +212,10 @@ Multiple input files are concatenated. `--output-file-filtered-out` is the
 one to reach for when triaging bad data: the rows a filter rejects are
 written to a separate file for inspection rather than quietly disappearing.
 
+If no row is left, a CSV, TSV or Excel output still has its header: the columns
+of `--pick`, or those of the input. The file for the filtered-out rows is empty
+when nothing was filtered out.
+
 ### merge — apply hand-made corrections to a base table
 
 ```bash

@@ -501,6 +501,57 @@ def test_merge_failed_run_does_not_truncate_existing_outputs(tmp_path: Path):
         )
     assert existing.read_text() == 'precious,content\nkeep,me\n'
 
+@pytest.mark.parametrize('options, expected', [
+    ({}, ['id', 'name', 'score', 'note']),
+    ({'list_pick_columns': ['key=id', 'total']}, ['key', 'total']),
+])
+def test_header_is_written_when_every_row_is_filtered_out(
+    csv_file: Path, tmp_path: Path, options: dict, expected: list[str],
+):
+    '''
+    全行が除外されても、CSV と Excel に見出しが書かれること。
+
+    回帰テスト: 以前は見出しの無い 0 バイトの CSV になっていた。
+    '''
+    output = tmp_path / 'out.csv'
+    book = tmp_path / 'out.xlsx'
+    rejected = tmp_path / 'rejected.csv'
+    for path in [output, book]:
+        convert(
+            input_files=[str(csv_file)], output_file=str(path),
+            list_actions=['filter:id==none'], **options,
+        )
+    assert output.read_text(encoding='utf-8') == ','.join(expected) + '\n'
+    # NOTE: 見出しだけの入力を次の段で読んでも、見出しが引き継がれる
+    for source in [output, book]:
+        convert(
+            input_files=[str(source)], output_file=str(tmp_path / 'next.tsv'),
+            output_file_filtered_out=str(rejected),
+        )
+        assert (tmp_path / 'next.tsv').read_text(encoding='utf-8') \
+            == '\t'.join(expected) + '\n'
+    # NOTE: 外れた行の有無をファイルの大きさで調べる使い方のため、空のままにする
+    assert rejected.stat().st_size == 0
+
+def test_header_without_rows_follows_nested_and_omitted_columns(tmp_path: Path):
+    '''行が無いときの見出しが、行があるときの列と一致すること。'''
+    source = write_file(
+        tmp_path / 'in.jsonl', '{"id": 1, "u": {"a": 1, "b": 2}, "memo": "x"}\n',
+    )
+    for options in [
+        {'list_actions': ['omit:memo', 'omit:u.a:purge']},
+        {'list_pick_columns': ['v=u', 'id']},
+    ]:
+        headers = []
+        for extra in [[], ['filter:id==none']]:
+            output = tmp_path / 'out.csv'
+            convert(
+                input_files=[str(source)], output_file=str(output),
+                **{**options, 'list_actions': options.get('list_actions', []) + extra},
+            )
+            headers.append(output.read_text(encoding='utf-8').splitlines()[0])
+        assert headers[0] == headers[1]
+
 def test_writer_error_mentions_path_for_extensionless_output(tmp_path: Path):
     """拡張子の無い出力先でも、どのパスが問題かがメッセージに含まれる。"""
     with pytest.raises(ValueError, match='noext'):
