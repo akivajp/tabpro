@@ -19,6 +19,7 @@ from ... progress import (
 from . io_json import (
     loads_json,
     raise_if_not_object,
+    to_json_value,
 )
 
 @register_loader('.jsonl')
@@ -131,7 +132,9 @@ class JsonLinesWriter(BaseWriter):
         if not self.fobj:
             self._open()
             assert self.fobj is not None
-        self.fobj.write(json.dumps(row.nested, ensure_ascii=False))
+        self.fobj.write(json.dumps(
+            row.nested, ensure_ascii=False, default=to_json_value,
+        ))
         self.fobj.write('\n')
 
     def _write_all_rows(self):

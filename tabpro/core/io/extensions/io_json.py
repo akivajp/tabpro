@@ -1,4 +1,7 @@
+import datetime
+import decimal
 import json
+import uuid
 
 from typing import Any
 
@@ -116,6 +119,31 @@ def loads_json(
         logger.debug('recovering malformed json by escaping backslashes')
         return json.loads(repaired)
 
+def to_json_value(value: Any) -> str:
+    '''
+    JSON に無い型の値を文字列にする (json.dumps の default に渡す)。
+
+    データベースから読んだ日時や固定小数点数を、CSV に書く場合と
+    同じ表記の文字列で出力する。
+
+    Args:
+        value: 変換する値。
+
+    Returns:
+        値の文字列表現。
+
+    Raises:
+        ValueError: 文字列にすると意味が変わる型の場合。
+    '''
+    if isinstance(value, (
+        datetime.date, datetime.time, datetime.timedelta,
+        decimal.Decimal, uuid.UUID,
+    )):
+        return str(value)
+    raise ValueError(
+        f'a value of type {type(value).__name__} cannot be written as JSON'
+    )
+
 def raise_if_not_object(
     value: Any,
     where: str,
@@ -192,4 +220,6 @@ class JsonWriter(BaseWriter):
         #   出力ファイルが作られないまま終わっていた。
         rows = [row.nested for row in self.rows]
         if self.fobj:
-            self.fobj.write(json.dumps(rows, indent=2, ensure_ascii=False))
+            self.fobj.write(json.dumps(
+                rows, indent=2, ensure_ascii=False, default=to_json_value,
+            ))

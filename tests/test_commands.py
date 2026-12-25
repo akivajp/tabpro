@@ -4204,3 +4204,31 @@ def test_commands_on_a_terminal(tmp_path: Path, args: list[str], returncode: int
     assert process.wait() == returncode, output.decode('utf-8', 'replace')
     assert output.count(b'\x1b[?25l') > 0
     assert output.rfind(b'\x1b[?25h') > output.rfind(b'\x1b[?25l')
+
+# --- データベース固有の型 -------------------------------------------------
+
+def test_database_types_can_be_written_and_aggregated(tmp_path: Path, monkeypatch):
+    """
+    回帰テスト: 日時や固定小数点数の列を JSON に書け、集計できること。
+
+    PostgreSQL などのドライバーは、これらを Python の型のまま返す。
+    """
+    import datetime
+    import decimal
+    from tabpro.core.io.extensions import io_dbq
+    values = (datetime.datetime(2026, 1, 2, 3, 4), decimal.Decimal('1.10'))
+    monkeypatch.setattr(
+        io_dbq, 'iter_sqlalchemy_rows',
+        lambda url, query: iter([(['at', 'price'], [values])]),
+    )
+    source = tmp_path / 'q.dbq'
+    source.write_text('url: postgresql://host/db\nquery: SELECT 1\n', encoding='utf-8')
+    expected = {'at': '2026-01-02 03:04:00', 'price': '1.10'}
+    convert(input_files=[str(source)], output_file=str(tmp_path / 'out.jsonl'))
+    assert read_jsonl(tmp_path / 'out.jsonl') == [expected]
+    convert(input_files=[str(source)], output_file=str(tmp_path / 'out.json'))
+    assert json.loads((tmp_path / 'out.json').read_text(encoding='utf-8')) == [expected]
+    aggregate(input_files=[str(source)], output_file=str(tmp_path / 'report.json'))
+    report = json.loads((tmp_path / 'report.json').read_text(encoding='utf-8'))
+    assert report['aggregated']['at']['type_count'] == {'datetime': 1}
+    assert report['aggregated']['price']['count'] == {'1.10': 1}

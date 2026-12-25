@@ -64,7 +64,8 @@ class ValueCounter:
         elif value is None:
             str_type = 'null'
         else:
-            raise ValueError(f'Unsupported type: {type(value)}')
+            # NOTE: データベースから読んだ日時など
+            str_type = type(value).__name__
         if str_type not in self.type_counter:
             self.type_counter[str_type] = 0
         self.type_counter[str_type] += 1
@@ -79,7 +80,7 @@ def to_json_key(key: Any) -> str:
     '''JSON のオブジェクトのキーとして書かれるときの文字列を返す。'''
     if isinstance(key, str):
         return key
-    return json.dumps(key, default=str)
+    return json.dumps(key)
 
 def get_sorted(
     counter: dict[str, Any],
@@ -105,6 +106,9 @@ def get_sorted(
         if isinstance(key, str):
             if len(key) > show_count_max_length:
                 show_key = key[:show_count_max_length] + '...'
+        elif not isinstance(key, (int, float, type(None))):
+            # NOTE: 日時などは JSON のキーにできない
+            show_key = str(key)
         # NOTE:
         #   切り詰めると同じになる値や、JSON のキーとしては同じになる値
         #   (1 と '1'、null と 'null') が、互いを上書きして消えないようにする。
