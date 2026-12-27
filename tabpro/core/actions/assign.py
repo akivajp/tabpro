@@ -12,6 +12,10 @@ import dataclasses
 from ..functions.as_boolean import as_boolean
 from .types import BaseActionConfig
 
+def is_blank(value: Any) -> bool:
+    '''null・空文字・空の配列かを判定する (0 や false は値とみなす)。'''
+    return value is None or (hasattr(value, '__len__') and len(value) == 0)
+
 @dataclasses.dataclass
 class AssignConfig(BaseActionConfig):
     target: str
@@ -27,14 +31,14 @@ def assign(
 ):
     value, found = row.search(config.source)
     if config.required:
-        if not found or not bool(value):
+        if not found or is_blank(value):
             raise ValueError(
                 'Required field not found or empty, ' +
                 f'field: {config.source}, found: {found}, value: {value}'
             )
     if found:
         if config.ignore_empty:
-            if value is None or (hasattr(value, '__len__') and len(value) == 0):
+            if is_blank(value):
                 if config.assign_default:
                     row.staging[config.target] = config.default_value
                 return row

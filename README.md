@@ -212,6 +212,10 @@ Multiple input files are concatenated. `--output-file-filtered-out` is the
 one to reach for when triaging bad data: the rows a filter rejects are
 written to a separate file for inspection rather than quietly disappearing.
 
+If no row is left, a CSV, TSV or Excel output still has its header: the columns
+of `--pick`, or those of the input. The file for the filtered-out rows is empty
+when nothing was filtered out.
+
 ### merge — apply hand-made corrections to a base table
 
 ```bash
@@ -468,7 +472,7 @@ with `+`.
 | Option | Description |
 |---|---|
 | `--query-keys`, `--query`, `-Q` | Columns identifying a row (required) |
-| `--compare-keys`, `--compare`, `-C` | Columns to compare (default: all) |
+| `--compare-keys`, `--compare`, `-C` | Columns to compare (default: all). A column found in neither file is reported with a warning |
 | `--output-path`, `--output`, `-O` | Output file path |
 | `--limit` | Load only the first N rows of each input file (applies to both files) |
 | `--encoding` | Text encoding of CSV/TSV/JSON/JSONL input (default: auto-detected among UTF-8 (BOM tolerated), Shift-JIS and EUC-JP; an explicit value is used strictly) |
@@ -498,15 +502,15 @@ The same holds for `--pick` and the other options that take several values.
 
 | Action | Form | Options | Description |
 |---|---|---|---|
-| `assign` | `assign:t=s` | `default`, `required`, `ignore-empty` | Copy a value |
+| `assign` | `assign:t=s` | `default`, `required`, `ignore-empty` | Copy a value. `required` fails if it is absent or empty; `0` and `false` are values |
 | `assign-constant` | `assign-constant:t=value` | `type` (`str`/`int`/`float`/`bool`) | Set a fixed value |
 | `assign-format` | `assign-format:t={a}-{b}` | — | Build a string from other fields |
 | `assign-id` | `assign-id:t=s` | `context`, `reverse` | Assign sequential integer ids per distinct value |
 | `assign-length` | `assign-length:t=s` | — | Length of the value |
 | `cast` | `cast:t=s` | `as` (`bool`/`int`/`float`/`str`; `bool` accepts `true`/`yes`/`on`/`1` and `false`/`no`/`off`/`0`, and rejects anything else), `required`, `default` (cast per `as`) | Convert the type |
 | `filter` | `filter:field==value` | — | Keep matching rows (`==`, `!=`, `=~`, and the numeric `>`, `>=`, `<`, `<=`) |
-| `filter-empty` | `filter-empty:field` | — | Keep rows where the field is empty or absent |
-| `filter-not-empty` | `filter-not-empty:field` | — | Keep rows where the field has a value |
+| `filter-empty` | `filter-empty:field` | — | Keep rows where the field is absent or empty (null, an empty string or an empty array) |
+| `filter-not-empty` | `filter-not-empty:field` | — | Keep rows where the field has a value; `0` and `false` are values |
 | `join` | `join:t=s` | `delimiter` (default `;`) | Join an array into a string |
 | `omit` | `omit:field` | `purge` | Remove a column; `purge` discards it instead of staging it |
 | `parse` | `parse:t=s` | `as` (`bool`/`json`/`literal`), `required`, `default` | Parse a string into a value |
@@ -517,6 +521,9 @@ The same holds for `--pick` and the other options that take several values.
 
 Rows rejected by a filter are dropped unless `--output-file-filtered-out`
 is given.
+
+`join` and `assign-format` write a null as an empty string. In `assign-format`,
+`{a!s}` writes it as `None`.
 
 NOTE: when a filter field is missing from a row, `==`, `!=`, `=~` and the
 numeric comparisons see an empty value. The comparisons treat this as

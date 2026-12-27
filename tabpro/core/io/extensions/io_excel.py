@@ -204,6 +204,8 @@ def load_workbook_rows(
     '''
     if console is None:
         console = progress.console if progress else Console()
+    # NOTE: データの行が無い入力でも、見出しを呼び出し側へ伝える
+    on_columns = kwargs.get('on_columns')
     if not quiet:
         console.log(f'Loading {label} data from: ', input_file)
     target_sheets = select_sheets(
@@ -231,6 +233,8 @@ def load_workbook_rows(
             df.columns = restore_duplicate_headers(
                 list(df.columns), input_file, sheet_name,
             )
+            if on_columns:
+                on_columns([str(column) for column in df.columns])
         # NOTE: NaN を None に変換しておかないと厄介
         df = df.replace([np.nan], [None])
         for _, series in df.iterrows():
@@ -278,9 +282,14 @@ class ExcelWriter(BaseWriter):
         **kwargs,
     ):
         super().__init__(target, **kwargs)
+        self.header_only: list[str] | None = None
 
     def support_streaming(self):
         return False
+
+    def write_header_only(self, columns: list[str]) -> None:
+        # NOTE: 書き出しは close() でまとめて行うため、ここでは覚えるだけにする
+        self.header_only = columns
 
     def _write_all_rows(
         self,
@@ -296,6 +305,7 @@ class ExcelWriter(BaseWriter):
                 {key: to_cell_value(value) for key, value in row.flat.items()}
                 for row in self.rows or []
             ],
+            columns=self.header_only,
             dtype=object,
         )
         self._warn_truncated_cells()

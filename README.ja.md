@@ -209,6 +209,10 @@ tabpro convert [オプション] <入力ファイル>... --output <出力ファ�
 `--output-file-filtered-out` を使ってください。フィルターで外れた行が消えずに
 別のファイルへ残り、後から調べられます。
 
+1行も残らなかった場合も、CSV・TSV・Excel の出力には見出しを書きます。見出しは
+`--pick` の列で、指定が無ければ入力の列です。フィルターで外れた行を書くファイルは、
+外れた行が無ければ空になります。
+
 ### merge — 手作業の修正を元の表に反映する
 
 ```bash
@@ -433,7 +437,7 @@ tabpro compare [オプション] <ファイル1> <ファイル2> --query <キー
 | オプション | 説明 |
 |---|---|
 | `--query-keys`, `--query`, `-Q` | 行を特定する列（必須） |
-| `--compare-keys`, `--compare`, `-C` | 比べる列（既定はすべて） |
+| `--compare-keys`, `--compare`, `-C` | 比べる列（既定はすべて）。どちらのファイルにも無い列は警告する |
 | `--output-path`, `--output`, `-O` | 出力ファイル |
 
 ## アクション
@@ -461,15 +465,15 @@ tabpro convert in.csv --do 'cast:score=score:as=int' --do 'filter:score!=0' ...
 
 | アクション | 書き方 | オプション | 説明 |
 |---|---|---|---|
-| `assign` | `assign:t=s` | `default`, `required`, `ignore-empty` | 値を写す |
+| `assign` | `assign:t=s` | `default`, `required`, `ignore-empty` | 値を写す。`required` を付けると、値が無いか空のときにエラーにする。`0` と `false` は値として扱う |
 | `assign-constant` | `assign-constant:t=値` | `type`（`str`/`int`/`float`/`bool`） | 決まった値を入れる |
 | `assign-format` | `assign-format:t={a}-{b}` | — | ほかの項目から文字列を組み立てる |
 | `assign-id` | `assign-id:t=s` | `context`, `reverse` | 値の種類ごとに連番を振る |
 | `assign-length` | `assign-length:t=s` | — | 値の長さ |
 | `cast` | `cast:t=s` | `as`（`bool`/`int`/`float`/`str`）, `required`, `default` | 型を変える。`bool` が受け付けるのは `true`/`yes`/`on`/`1` と `false`/`no`/`off`/`0` だけ。`default` も `as` の型に変える |
 | `filter` | `filter:項目==値` | — | 条件に合う行を残す（`==`、`!=`、`=~`、数の比較の `>`・`>=`・`<`・`<=`） |
-| `filter-empty` | `filter-empty:項目` | — | 項目が空か、無い行を残す |
-| `filter-not-empty` | `filter-not-empty:項目` | — | 項目に値のある行を残す |
+| `filter-empty` | `filter-empty:項目` | — | 項目が無いか、空（null・空文字・空の配列）の行を残す |
+| `filter-not-empty` | `filter-not-empty:項目` | — | 項目に値のある行を残す。`0` と `false` は値として扱う |
 | `join` | `join:t=s` | `delimiter`（既定は `;`） | 配列をつなげて文字列にする |
 | `omit` | `omit:項目` | `purge` | 列を外す。`purge` を付けると、ステージング領域にも残さない |
 | `parse` | `parse:t=s` | `as`（`bool`/`json`/`literal`）, `required`, `default` | 文字列を解釈して値にする |
@@ -477,6 +481,9 @@ tabpro convert in.csv --do 'cast:score=score:as=int' --do 'filter:score!=0' ...
 | `push` | `push:t=s` | `condition` | 配列に値を足す |
 | `replace` | `replace:t=s` | `old`, `new`, `count`, `recursive` | 文字列の一部を置き換える |
 | `split` | `split:t=s` | `delimiter` | 文字列を分けて配列にする |
+
+`join` と `assign-format` は、null を空文字として書きます。`assign-format` で
+`{a!s}` と書くと `None` になります。
 
 フィルターで外れた行は、`--output-file-filtered-out` が無ければ捨てます。
 
