@@ -19,6 +19,7 @@ from ..functions.get_nested_field_value import get_nested_field_value
 from ..functions.search_column_value import search_column_value
 from ..functions.set_nested_field_value import set_nested_field_value
 from ..functions.set_flat_field_value import set_flat_field_value
+from ..functions.split_path import split_path_all
 
 
 class Row(Mapping):
@@ -139,7 +140,7 @@ class Row(Mapping):
             見つからなかった場合は (None, False)。
         '''
         last_nested = self.nested
-        keys = key.split('.')
+        keys = split_path_all(key)
         for part in keys[:-1]:
             if not isinstance(last_nested, dict) or part not in last_nested:
                 return None, False
@@ -150,7 +151,9 @@ class Row(Mapping):
         prefix = f'{key}.'
         for flat_key in list(self.flat.keys()):
             if flat_key == key or (
+                # NOTE: 'No' を取り除くときに、別の列の 'No.' を巻き込まない
                 isinstance(flat_key, str) and flat_key.startswith(prefix)
+                and flat_key != prefix
             ):
                 del self.flat[flat_key]
         # NOTE:
@@ -190,7 +193,10 @@ class Row(Mapping):
             if found and isinstance(current, dict):
                 prefix = f'{key}.'
                 for flat_key in list(self.flat.keys()):
-                    if isinstance(flat_key, str) and flat_key.startswith(prefix):
+                    if (
+                        isinstance(flat_key, str) and flat_key.startswith(prefix)
+                        and flat_key != prefix
+                    ):
                         del self.flat[flat_key]
         set_nested_field_value(self.nested, key, value)
         set_flat_field_value(self.flat, key, value)

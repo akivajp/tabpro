@@ -32,6 +32,7 @@ from .progress import (
     Progress,
 )
 
+from .functions.split_path import split_path_all
 from .functions.get_primary_key import get_primary_key, make_match_key
 
 def set_diff(
@@ -40,8 +41,9 @@ def set_diff(
     value: Any,
     added: bool = True,
 ):
-    if '.' in field:
-        head, last = field.rsplit('.', 1)
+    *parents, last = split_path_all(field)
+    if parents:
+        head = '.'.join(parents)
         if added:
             row[f'diff.{head}.+{last}'] = value
         else:

@@ -27,7 +27,17 @@ class FieldFormatter(string.Formatter):
         そのため、ネストした列や、--no-header で付く番号の列を使うと
         エラーになっていた。
     '''
+    def parse(self, format_string):
+        # NOTE:
+        #   Python 3.14 以降は、{.NET} のように '.' で始まる名前の前に、
+        #   位置引数の番号を補う。印を付けて、列名のまま受け取る。
+        for literal, field_name, *rest in super().parse(format_string):
+            if field_name and field_name.startswith('.'):
+                field_name = f'\0{field_name}'
+            yield (literal, field_name, *rest)
+
     def get_field(self, field_name, args, kwargs):
+        field_name = field_name.removeprefix('\0')
         if field_name in kwargs:
             return kwargs[field_name], field_name
         try:
