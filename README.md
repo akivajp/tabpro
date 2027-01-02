@@ -20,7 +20,7 @@ does not try to compete with them on throughput or on breadth of features.
 pip install tabpro
 ```
 
-Requires Python 3.10 or later.
+Requires Python 3.11 or later.
 
 ## Supported formats
 

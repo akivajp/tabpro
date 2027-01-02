@@ -7,8 +7,8 @@ authors = [
 license = "MIT"
 license-files = ["LICENSE"]
 readme = "README.md"
-# NOTE: Python 3.10 以降で動作することを CI のマトリクスで検証している
-requires-python = ">=3.10,<4.0"
+# NOTE: Python 3.11 以降で動作することを CI のマトリクスで検証している
+requires-python = ">=3.11,<4.0"
 # NOTE:
 #   バージョンは poetry-dynamic-versioning が git のタグから決めるため、
 #   dynamic として宣言する。実際の値は [tool.poetry] version の

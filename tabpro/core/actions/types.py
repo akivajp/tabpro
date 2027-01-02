@@ -120,7 +120,7 @@ class SplitConfig(BaseActionConfig):
 
 # NOTE:
 #   PEP 695 の `type` 文は Python 3.12 以降でしか使えないため、
-#   3.10 以降をサポートするために TypeAlias による定義を用いる。
+#   3.11 以降をサポートするために TypeAlias による定義を用いる。
 ContextColumnTuple: TypeAlias = tuple[str, ...]
 ContextValueTuple: TypeAlias = tuple
 PrimaryColumnTuple: TypeAlias = tuple[str, ...]

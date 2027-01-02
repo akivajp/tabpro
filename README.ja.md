@@ -19,7 +19,7 @@ English version is available in [README.md](README.md).
 pip install tabpro
 ```
 
-Python 3.10 以降が必要です。
+Python 3.11 以降が必要です。
 
 ## 対応している形式
 

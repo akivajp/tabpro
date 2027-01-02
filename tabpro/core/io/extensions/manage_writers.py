@@ -10,7 +10,7 @@ from ..writer import BaseWriter
 
 # NOTE:
 #   PEP 695 の `type` 文は Python 3.12 以降でしか使えないため、
-#   3.10 以降をサポートするために TypeAlias による定義を用いる。
+#   3.11 以降をサポートするために TypeAlias による定義を用いる。
 Saver: TypeAlias = Callable[[pd.DataFrame, str], None]
 
 dict_writers: dict[str, type[BaseWriter]] = {}

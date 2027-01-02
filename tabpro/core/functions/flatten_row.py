@@ -11,7 +11,7 @@ from typing import (
 
 # NOTE:
 #   PEP 695 の `type` 文は Python 3.12 以降でしか使えないため、
-#   3.10 以降をサポートするために TypeAlias による定義を用いる。
+#   3.11 以降をサポートするために TypeAlias による定義を用いる。
 #   `type` 文は右辺が遅延評価されるが、通常の代入は即時評価となるため、
 #   右辺は実行時に評価できる形でなければならない点に注意。
 FlatFieldMap: TypeAlias = Mapping[str, Any]

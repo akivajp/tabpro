@@ -1,10 +1,10 @@
 # サポート対象の全 Python バージョンでテストを実行する。
 #
 # NOTE:
-#   宣言している下限バージョン (pyproject.toml の python = "^3.10") で
+#   宣言している下限バージョン (pyproject.toml の requires-python = ">=3.11,<4.0") で
 #   実際に動作することを保証するためのマトリクス。
 #   これが無いと、新しい構文を使った時点で下限が黙って壊れる
-#   (実際に PEP 695 の `type` 文で 3.10 / 3.11 が動かなくなっていた)。
+#   (実際に PEP 695 の `type` 文で当時の下限の 3.10 と 3.11 が動かなくなっていた)。
 name: test
 
 on:
@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.10', '3.11', '3.12', '3.13', '3.14', '3.15']
+        python-version: ['3.11', '3.12', '3.13', '3.14', '3.15']
 
     steps:
       - uses: actions/checkout@v7
