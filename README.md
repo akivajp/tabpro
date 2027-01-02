@@ -291,6 +291,8 @@ hold something unexpected.
 | `--limit` | Load only the first N rows of each input file |
 | `--encoding` | Text encoding of CSV/TSV/JSON/JSONL input (default: auto-detected among UTF-8 (BOM tolerated), UTF-16 with a BOM, Shift-JIS and EUC-JP; an explicit value is used strictly) |
 | `--no-warnings`, `--no-warn` | Suppress warnings (`--keys-to-*` columns that matched no input column) |
+| `--sheet` | Excel sheet to read (default: the first visible one) |
+| `--all-sheets` | Read every visible sheet of an Excel workbook |
 
 
 `--compare-columns` answers a different question: not what is in the data,
@@ -349,6 +351,8 @@ has to report that the data did not meet the spec.
 | `--limit` | Load only the first N rows of each input file |
 | `--encoding` | Text encoding of CSV/TSV/JSON/JSONL input (default: auto-detected among UTF-8 (BOM tolerated), UTF-16 with a BOM, Shift-JIS and EUC-JP; an explicit value is used strictly) |
 | `--no-warnings`, `--no-warn` | Suppress warnings (unknown keys in the schema file) |
+| `--sheet` | Excel sheet to read (default: the first visible one) |
+| `--all-sheets` | Read every visible sheet of an Excel workbook |
 
 
 ```yaml

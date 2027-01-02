@@ -276,6 +276,8 @@ tabpro aggregate [オプション] <入力ファイル>... --output <レポー�
 | `--show-count-max-length`, `-L` | 表示する値をこの長さで切る（既定は 100） |
 | `--compare-columns`, `--compare` | 入力ファイルの列の構成を互いに比べる |
 | `--no-warnings`, `--no-warn` | 警告を出さない（どの列にも当たらなかった `--keys-to-*`） |
+| `--sheet` | 読む Excel のシート（既定は、表示されている最初のシート） |
+| `--all-sheets` | Excel の、表示されているすべてのシートを読む |
 
 `--compare-columns` で調べるのは、データの中身ではなく、ファイルどうしで列が
 そろっているかです。50 人から表を回収すると、列の名前を変えた人、列を消した人、
@@ -328,6 +330,8 @@ tabpro validate [オプション] <入力ファイル>... --schema <schema.yaml>
 | `--output-invalid`, `--invalid` | スキーマに合わない行。理由を付けて書き出す |
 | `--report` | 違反の一覧（1件1行） |
 | `--no-warnings`, `--no-warn` | 警告を出さない（スキーマの未知のキー） |
+| `--sheet` | 読む Excel のシート（既定は、表示されている最初のシート） |
+| `--all-sheets` | Excel の、表示されているすべてのシートを読む |
 
 ```yaml
 # schema.yaml
