@@ -20,6 +20,8 @@ def run(
         merge_fields=args.merge_fields,
         merge_staging=args.merge_staging,
         use_staging=args.use_staging,
+        sheet=args.sheet,
+        all_sheets=args.all_sheets,
         limit=args.limit,
         encoding=args.encoding,
     )
@@ -110,6 +112,20 @@ def setup_parser(
         '--use-staging', '--staging',
         action='store_true',
         help='Same as --merge-staging',
+    )
+    parser.add_argument(
+        '--sheet',
+        type=str,
+        default=None,
+        help=(
+            'Name of the Excel sheet to read (default: the first visible one; '
+            'applies to every Excel input)'
+        ),
+    )
+    parser.add_argument(
+        '--all-sheets',
+        action='store_true',
+        help='Read every visible sheet of an Excel workbook',
     )
     parser.add_argument(
         '--limit',

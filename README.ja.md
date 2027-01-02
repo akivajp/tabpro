@@ -55,7 +55,8 @@ warning: book.xlsx has 3 sheets; reading only 'first' and skipping
 
 `--sheet 名前` でシートを1つ選べます。`--all-sheets` を付けると、表示されている
 すべてのシートを順に読み、各行がどのシートから来たかをステージング領域に記録します。
-どちらも `convert`・`aggregate`・`validate` で使えます。
+どちらも、すべてのコマンドで使えます。`merge` と `compare` では Excel の入力すべてに
+効くので、シートの名前が違うときは、先に `convert` で片方を取り出してください。
 
 入れ子の JSON の値は、CSV・TSV・Excel に書き出すときにドット区切りの列
 （`user.name`）へ展開し、JSON・JSON Lines に書き戻すときに入れ子へ戻します。
@@ -160,8 +161,9 @@ tabpro convert input.csv --pick 'user_id=id' 'display_name=name' --output out.js
 
 ### 行の出どころをたどる
 
-どのコマンドも、行がどのファイルのどの行から来たかをステージング領域に記録します
-（行の番号は、見出しを除いて 0 から数えます）。
+`convert` と `merge` は、行がどのファイルのどの行から来たかをステージング領域に
+記録します（行の番号は、見出しを除いて 0 から数えます）。`validate` と `sort` は
+記録を足さず、入力が持っている記録を引き継ぎます。
 **すでに記録を持っている行では、その記録を残します**。途中で通ったファイルの名前で
 上書きしません。そのため、処理を何段つなげても最初の出どころを最後まで持ち運べ、
 最後の段でだけ落とせます。
@@ -178,7 +180,8 @@ tabpro convert checked.jsonl --output delivery.jsonl      # 出どころを落�
 
 `merge` は、既定では元の表の行の出どころを記録します。`--use-staging` を付けると、
 修正された行の出どころは、修正のファイルになります。`validate` も出どころを引き継ぐ
-ので、不合格の行には、どこから来たかと何が悪いかの両方が残ります。
+ので、入力に記録があれば、不合格の行には、どこから来たかと何が悪いかの両方が残ります。
+記録が無いときは、`--report` を使えば、違反ごとにファイル名と行の番号が分かります。
 
 ## コマンド
 
@@ -186,12 +189,14 @@ tabpro convert checked.jsonl --output delivery.jsonl      # 出どころを落�
 （`tabpro convert` = `tabpro-convert` = `convert-tables`）。
 `--help`、`--verbose` / `-v`、`--version` / `-V` はすべてのコマンドで使えます。
 
-複数のコマンドに共通するオプションは次の2つです。
+すべてのコマンドに共通するオプションは次のとおりです。
 
 | オプション | 説明 |
 |---|---|
 | `--limit` | 各入力ファイルの先頭 N 行だけを読む（`merge` と `compare` では両側に効く） |
 | `--encoding` | CSV・TSV・JSON・JSONL の文字コード。既定では UTF-8（BOM 付きも可）・BOM 付きの UTF-16・Shift-JIS・EUC-JP から自動で判定する。指定すると、その文字コードだけで読む |
+| `--sheet` | 読む Excel のシート（既定は、表示されている最初のシート） |
+| `--all-sheets` | Excel の、表示されているすべてのシートを読む |
 
 ### convert — 変換と形式の変更
 
@@ -209,10 +214,8 @@ tabpro convert [オプション] <入力ファイル>... --output <出力ファ�
 | `--action-delimiter` | アクションの文字列の区切り（既定は `:`） |
 | `--ignore-file-rows`, `--ignore` | 読み飛ばす行。`ファイル:番号` で指定する。番号は見出しを除いて 0 から数える（最初のデータの行が 0） |
 | `--no-header` | CSV・TSV に見出しの行が無いものとして読む。列名は `0`・`1`・… になる |
-| `--sheet` | 読む Excel のシート（既定は、表示されている最初のシート） |
-| `--all-sheets` | Excel の、表示されているすべてのシートを読む |
 | `--output-debug` | ステージング領域を出力に残す |
-| `--no-warnings`, `--no-warn` | 警告を出さない（設定ファイルの問題、どの行にも当たらなかった `--ignore` と `--pick`） |
+| `--no-warnings`, `--no-warn` | 警告を出さない（設定ファイルの問題、アクションの未知のオプション、どの行にも当たらなかった `--ignore` と `--pick`） |
 
 入力ファイルを複数渡すと、つなげて処理します。問題のあるデータを仕分けるときは
 `--output-file-filtered-out` を使ってください。フィルターで外れた行が消えずに
@@ -236,7 +239,7 @@ tabpro merge --previous <元の表>... --new <修正>... --keys <キー>... [オ
 | `--previous-files`, `--previous`, `--old`, `-P` | 元の表のファイル |
 | `--modification-files`, `--new`, `-M` | 修正の入ったファイル |
 | `--keys`, `-K` | 主キーの列 |
-| `--merge-fields` | 反映する項目を限る（既定は、修正のファイルのすべての項目） |
+| `--merge-fields` | 反映する項目を限る（既定は、修正のファイルのすべての項目）。修正のどの行にも無い項目は警告する |
 | `--output-base-data-file`, `--output-base` | 修正を反映した、元の表の全行 |
 | `--output-modified-data-file`, `--output-modified` | 修正された行だけ |
 | `--output-remaining-data-file`, `--output-remaining` | 修正**されなかった**行だけ |
@@ -245,7 +248,8 @@ tabpro merge --previous <元の表>... --new <修正>... --keys <キー>... [オ
 | `--allow-duplicate-modification-keys` | 修正のファイルでのキーの重複を許す |
 | `--merge-staging`, `--use-staging` | ステージング領域も反映する |
 
-まだ誰も確認していない行は、`--output-remaining-data-file` で取り出せます。
+まだ誰も確認していない行は、`--output-remaining-data-file` で取り出せます。1行も
+無い場合も、CSV・TSV・Excel の出力には見出しを書きます。
 
 > **`--merge-staging` は、ステージング領域を丸ごと置き換えます。** 反映後の
 > `__staging__.__file__` は、元の表ではなく修正のファイルを指します。現時点の仕様で、
@@ -276,8 +280,6 @@ tabpro aggregate [オプション] <入力ファイル>... --output <レポー�
 | `--show-count-max-length`, `-L` | 表示する値をこの長さで切る（既定は 100） |
 | `--compare-columns`, `--compare` | 入力ファイルの列の構成を互いに比べる |
 | `--no-warnings`, `--no-warn` | 警告を出さない（どの列にも当たらなかった `--keys-to-*`） |
-| `--sheet` | 読む Excel のシート（既定は、表示されている最初のシート） |
-| `--all-sheets` | Excel の、表示されているすべてのシートを読む |
 
 `--compare-columns` で調べるのは、データの中身ではなく、ファイルどうしで列が
 そろっているかです。50 人から表を回収すると、列の名前を変えた人、列を消した人、
@@ -329,9 +331,7 @@ tabpro validate [オプション] <入力ファイル>... --schema <schema.yaml>
 | `--output-valid`, `--valid` | スキーマに合う行 |
 | `--output-invalid`, `--invalid` | スキーマに合わない行。理由を付けて書き出す |
 | `--report` | 違反の一覧（1件1行） |
-| `--no-warnings`, `--no-warn` | 警告を出さない（スキーマの未知のキー） |
-| `--sheet` | 読む Excel のシート（既定は、表示されている最初のシート） |
-| `--all-sheets` | Excel の、表示されているすべてのシートを読む |
+| `--no-warnings`, `--no-warn` | 警告を出さない（スキーマの未知のキーと、重複したキー） |
 
 ```yaml
 # schema.yaml
@@ -406,6 +406,10 @@ violations by column and rule
 行の番号は見出しを除いて 0 から数えるので、空行が無ければ、Excel の画面の行番号より
 2 小さくなります。
 
+違反が無い場合も、CSV・TSV・Excel の `--report` には見出しを書きます。スキーマに合う行が
+無い場合の `--output-valid` も同じです。`--output-invalid` は、すべての行がスキーマに
+合えば空になります。
+
 終了コードは、スクリプトから使えるように決めています。
 
 | 終了コード | 意味 |
@@ -467,8 +471,8 @@ tabpro compare [オプション] <ファイル1> <ファイル2> --query <キー
 
 `<項目>` は `結果=元` の組をカンマで区切ったものです。名前だけを書くと、結果と元が
 同じ名前になります。`<オプション>` は、`キー=値` か名前だけのフラグをカンマで区切った
-ものです。結果はステージング領域に入るので、出力に入れるものは `--pick` で指定して
-ください。
+ものです。アクションに無い名前は、警告を出して無視します。結果はステージング領域に
+入るので、出力に入れるものは `--pick` で指定してください。
 
 アクションは書いた順に実行します。`--do` は繰り返しても、1つに複数の値を渡しても
 よく、どちらも積み重なります。次の2つは同じ意味です。
@@ -571,6 +575,7 @@ process:
 
   # 条件に合う行だけを残す
   # operator: == != > >= < <= =~ not-in empty not-empty
+  # （empty と not-empty では value を省略できる）
   filter:
     - field: status
       operator: '=='
@@ -614,6 +619,8 @@ process:
 - **アクションのオプションの値にカンマは使えません**: オプションの区切りがカンマの
   ためです。`split:t=s:delimiter=,` は動きません。
 - **`sort` は読んだままの型で比べます**: CSV の列は文字列として並びます。
+- **オブジェクトの入れ子は 100 段までです**: それより深いと、場所を示してエラーに
+  します。
 - **配列は CSV・TSV・Excel を通すと元に戻りません**: `['a', 'b']` のような文字列として
   書き出され、読み直しても1つの文字列のままです。書き出す前に `join` で文字列に
   するか、JSON・JSON Lines を使ってください。

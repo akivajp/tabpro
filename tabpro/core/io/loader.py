@@ -5,6 +5,7 @@ Loader class is responsible for loading the data from the source.
 import os.path
 
 from rich.console import Console
+from rich.markup import escape
 
 from . extensions.manage_loaders import get_loader
 from ..classes.row import Row
@@ -83,7 +84,7 @@ class Loader:
         option = '--all-sheets' if self.all_sheets else '--sheet'
         console.log(
             f'[yellow]warning: {option} applies to Excel files only '
-            f'and was ignored for {self.source}[/yellow]'
+            f'and was ignored for {escape(str(self.source))}[/yellow]'
         )
 
     def __iter__(self):

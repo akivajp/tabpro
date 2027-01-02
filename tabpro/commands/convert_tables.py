@@ -128,8 +128,9 @@ def setup_parser(
         '--no-warnings', '--no-warn',
         action='store_true',
         help=(
-            'Suppress warnings (config file issues, --ignore entries '
-            'that matched no row, --pick columns that matched no row)'
+            'Suppress warnings (config file issues, unknown action options, '
+            '--ignore entries that matched no row, '
+            '--pick columns that matched no row)'
         ),
     )
     parser.set_defaults(handler=run)

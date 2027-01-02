@@ -425,7 +425,7 @@ def aggregate(
         if set_unmatched and not no_warnings:
             console.log(
                 f'[yellow]warning: {option_name} column(s) '
-                f'{sorted(set_unmatched)} were not found in any input '
+                f'{escape(str(sorted(set_unmatched)))} were not found in any input '
                 f'file and were ignored.[/yellow]'
             )
     for key, aggregation in aggregated.items():
@@ -501,7 +501,7 @@ def aggregate(
             border_style='cyan',
         ))
     else:
-        console.log('writing output to: ', output_file)
+        console.log('writing output to: ', escape(str(output_file)))
         json_output = json.dumps(
             dict_output,
             indent=4,

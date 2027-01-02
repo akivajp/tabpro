@@ -38,6 +38,8 @@ from .actions.types import (
 )
 
 from . io import (
+    abort_writers,
+    close_writers,
     get_loader,
     get_writer,
     raise_error_if_output_overlaps,
@@ -180,6 +182,8 @@ def convert(
             config,
             list_actions,
             action_delimiter=action_delimiter,
+            console=console,
+            no_warnings=no_warnings,
         )
     if not output_file and not output_file_filtered_out and not no_warnings:
         # NOTE: 出力の指定を忘れると、何も書かずに成功で終わっていた
@@ -342,50 +346,48 @@ def convert(
             #   出力も空なので警告しない。
             if config.pick and num_rows_in_file > 0 and set_unfound_picked_sources:
                 dict_unpicked[input_file] = set_unfound_picked_sources
-    except BaseException:
-        # NOTE:
-        #   途中までの行だけの出力を残さず、既存の出力先も変えない。
-        #   入力のパスを間違えただけで、前回の出力が空になっていた。
-        for opened_writer in [writer, writer_filtered_out]:
-            if opened_writer:
-                opened_writer.abort()
-        raise
-    console.log('total processed input rows: ', num_stacked_rows)
-    if dict_unpicked and not no_warnings:
-        for unpicked_input_file, unfound in dict_unpicked.items():
+        console.log('total processed input rows: ', num_stacked_rows)
+        if dict_unpicked and not no_warnings:
+            for unpicked_input_file, unfound in dict_unpicked.items():
+                # NOTE:
+                #   以前は存在しない picked 列 (タイポ) が黙って無視され、
+                #   出力の列が静かに欠けていた。
+                console.log(
+                    f'[yellow]warning: --pick column(s) {escape(str(sorted(unfound)))} '
+                    f'were not found in any row of {escape(str(unpicked_input_file))} '
+                    f'and were omitted from the output.[/yellow]'
+                )
+        set_unmatched_ignore_file_rows = set_ignore_file_rows - set_matched_ignore_file_rows
+        if set_unmatched_ignore_file_rows and not no_warnings:
             # NOTE:
-            #   以前は存在しない picked 列 (タイポ) が黙って無視され、
-            #   出力の列が静かに欠けていた。
+            #   以前は一致しない --ignore 指定 (ファイル名や行番号のタイポ) が
+            #   黙って無視され、除外したつもりの行が納品物に残っていた。
             console.log(
-                f'[yellow]warning: --pick column(s) {escape(str(sorted(unfound)))} '
-                f'were not found in any row of {escape(unpicked_input_file)} '
-                f'and were omitted from the output.[/yellow]'
+                f'[yellow]warning: {len(set_unmatched_ignore_file_rows)} '
+                f'--ignore entries matched no row and were not applied: '
+                f'{escape(str(sorted(set_unmatched_ignore_file_rows)))}[/yellow]'
             )
-    set_unmatched_ignore_file_rows = set_ignore_file_rows - set_matched_ignore_file_rows
-    if set_unmatched_ignore_file_rows and not no_warnings:
-        # NOTE:
-        #   以前は一致しない --ignore 指定 (ファイル名や行番号のタイポ) が
-        #   黙って無視され、除外したつもりの行が納品物に残っていた。
-        console.log(
-            f'[yellow]warning: {len(set_unmatched_ignore_file_rows)} '
-            f'--ignore entries matched no row and were not applied: '
-            f'{sorted(set_unmatched_ignore_file_rows)}[/yellow]'
-        )
-    if writer:
-        if num_stacked_rows == 0:
+        if writer and num_stacked_rows == 0:
             # NOTE:
             #   全行が除外されると、CSV が見出しの無い 0 バイトになり、
             #   後続の処理が列を見つけられずに落ちていた。
             writer.write_header_only(
                 get_header_columns(input_columns or [], config)
             )
-        writer.close()
-    if writer_filtered_out:
+        if writer_filtered_out:
+            # NOTE:
+            #   除外行が 0 件でも空のファイルを出力する。
+            #   以前は行が 1 件も除外されないとファイル自体を作らなかったため、
+            #   ファイルの存在を前提にする後続のパイプラインが
+            #   「除外が多かった日にだけ落ちる」不安定な挙動になっていた。
+            console.log(
+                'saving filtered out to: ', escape(str(output_file_filtered_out)),
+            )
+        close_writers([writer, writer_filtered_out])
+    except BaseException:
         # NOTE:
-        #   除外行が 0 件でも空のファイルを出力する。
-        #   以前は行が 1 件も除外されないとファイル自体を作らなかったため、
-        #   ファイルの存在を前提にする後続のパイプラインが
-        #   「除外が多かった日にだけ落ちる」不安定な挙動になっていた。
-        console.log('saving filtered out to: ', output_file_filtered_out)
-        writer_filtered_out.close()
+        #   途中までの行だけの出力を残さず、既存の出力先も変えない。
+        #   入力のパスを間違えただけで、前回の出力が空になっていた。
+        abort_writers([writer, writer_filtered_out])
+        raise
     progress.stop()

@@ -16,6 +16,7 @@ from . manage_loaders import (
     Row,
     register_loader,
     detect_text_encoding,
+    skip_bom,
 )
 from . manage_writers import (
     BaseWriter,
@@ -73,8 +74,10 @@ def _load_delimited(
     encoding = kwargs.get('encoding')
     if encoding is None:
         encoding = detect_text_encoding(input_file, console=console, quiet=quiet)
+    else:
+        encoding = skip_bom(input_file, encoding)
     if not quiet:
-        console.log(f'Loading {label} data from: ', input_file)
+        console.log(f'Loading {label} data from: ', escape(str(input_file)))
     def get_iter(reader):
         return track(
             reader,
@@ -136,7 +139,7 @@ def _load_delimited(
                 detail = f' (line {", ".join(map(str, skipped_lines))})'
             console.log(
                 f'[yellow]warning: {len(skipped_lines)} blank line(s) '
-                f'were skipped in {escape(input_file)}{detail}[/yellow]'
+                f'were skipped in {escape(str(input_file))}{detail}[/yellow]'
             )
 
 @register_loader('.csv')

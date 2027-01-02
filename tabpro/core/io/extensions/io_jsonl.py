@@ -1,11 +1,14 @@
 import json
 
 from rich.console import Console
+from rich.markup import escape
 
 from . manage_loaders import (
     Row,
     register_loader,
     detect_text_encoding,
+    skip_bom,
+    to_row,
 )
 from . manage_writers import (
     BaseWriter,
@@ -41,12 +44,14 @@ def load_jsonl(
             console=progress.console if progress else Console(),
             quiet=quiet,
         )
+    else:
+        encoding = skip_bom(input_file, encoding)
     if progress is None:
         progress = Progress()
         progress.start()
     open_task_id = None
     if not quiet:
-        progress.console.log('Loading from: ', input_file)
+        progress.console.log('Loading from: ', escape(str(input_file)))
         description = 'Reading JSONL file'
         open_task_id = progress.add_task(
             description = description,
@@ -89,10 +94,15 @@ def load_jsonl(
                 raise json.JSONDecodeError(
                     f'{e.msg} in {input_file}', '\n' * i + e.doc, i + e.pos,
                 ) from e
-            raise_if_not_object(row, f'line {i + 1} of {input_file}')
+            except RecursionError as e:
+                raise ValueError(
+                    f'JSON is nested too deeply: line {i + 1} of {input_file}'
+                ) from e
+            where = f'line {i + 1} of {input_file}'
+            raise_if_not_object(row, where)
             if not quiet:
                 progress.update(count_task_id, advance=1)
-            yield Row.from_dict(row)
+            yield to_row(row, where)
         f.close()
         if open_task_id is not None:
             progress.stop_task(open_task_id)
@@ -111,7 +121,8 @@ def load_jsonl(
                 detail = f' (line {shown})'
             progress.console.log(
                 f'[yellow]warning: {len(list_skipped_blank_line_indices)} '
-                f'blank line(s) were skipped in {input_file}{detail}[/yellow]'
+                f'blank line(s) were skipped in '
+                f'{escape(str(input_file))}{detail}[/yellow]'
             )
     if orig_progress is None:
         progress.stop()

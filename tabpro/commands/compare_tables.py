@@ -13,6 +13,8 @@ def run(
         output_path=args.output_path,
         query_keys=args.query_keys,
         compare_keys=args.compare_keys,
+        sheet=args.sheet,
+        all_sheets=args.all_sheets,
         limit=args.limit,
         encoding=args.encoding,
     )
@@ -59,6 +61,20 @@ def setup_parser(
         action="extend",
         nargs="+",
         help="keys for comparison",
+    )
+    parser.add_argument(
+        '--sheet',
+        type=str,
+        default=None,
+        help=(
+            'Name of the Excel sheet to read (default: the first visible one; '
+            'applies to every Excel input)'
+        ),
+    )
+    parser.add_argument(
+        '--all-sheets',
+        action='store_true',
+        help='Read every visible sheet of an Excel workbook',
     )
     parser.add_argument(
         '--limit',

@@ -30,7 +30,7 @@ def set_nested_field_value(
             if isinstance(sub_data, list):
                 # NOTE: 続くフィールド文字列が数字の場合は、リストの要素として扱う
                 field2 = split_path(rest)[0]
-                if field2.isdigit():
+                if field2.isdecimal():
                     do_create_dict = False
             if do_create_dict:
                 data[field] = OrderedDict()

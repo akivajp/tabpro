@@ -4,6 +4,7 @@ import re
 from typing import Any, Generator, Protocol
 
 from rich.console import Console
+from rich.markup import escape
 
 from ...classes.row import Row
 
@@ -127,7 +128,7 @@ def detect_text_encoding(
                 and console is not None
             ):
                 console.log(
-                    f'[yellow]warning: {input_file} is not decodable '
+                    f'[yellow]warning: {escape(str(input_file))} is not decodable '
                     f'as {candidates[0]}; reading it as {encoding}[/yellow]'
                 )
             return encoding
@@ -138,6 +139,61 @@ def detect_text_encoding(
         f'({", ".join(candidates)}). If you know the encoding, '
         f'specify it with --encoding (e.g. cp932)'
     )
+
+# NOTE: 文字コードを明示されたときに、BOM を読み飛ばす文字コードへ読み替える
+BOM_ENCODINGS = {
+    'utf-8': (codecs.BOM_UTF8, 'utf-8-sig'),
+    'utf-16-le': (codecs.BOM_UTF16_LE, 'utf-16'),
+    'utf-16-be': (codecs.BOM_UTF16_BE, 'utf-16'),
+}
+
+def skip_bom(
+    input_file: str,
+    encoding: str,
+) -> str:
+    '''
+    BOM で始まるファイルなら、BOM を読み飛ばす文字コードの名前を返す。
+
+    NOTE:
+        utf-8 と明示すると、BOM が先頭の列名の一部になり、画面では同じに
+        見えるのに、その列を指定できなかった。
+
+    Args:
+        input_file: 入力ファイルのパス。
+        encoding: 明示された文字コード。
+
+    Returns:
+        読み込みに用いる文字コードの名前。
+    '''
+    bom, encoding_with_bom = BOM_ENCODINGS.get(
+        codecs.lookup(encoding).name, (None, encoding),
+    )
+    if bom is None:
+        return encoding
+    with open(input_file, 'rb') as f:
+        return encoding_with_bom if f.read(len(bom)) == bom else encoding
+
+def to_row(
+    data: dict,
+    where: str,
+) -> Row:
+    '''
+    読み込んだオブジェクトを Row にする。できなければ、場所を示すエラーにする。
+
+    Args:
+        data: 1行分のオブジェクト。
+        where: エラーに示す場所。
+
+    Returns:
+        1行分の Row。
+
+    Raises:
+        ValueError: 入れ子が深すぎる場合。
+    '''
+    try:
+        return Row.from_dict(data)
+    except ValueError as e:
+        raise ValueError(f'{e}: {where}') from e
 
 class LoaderType(Protocol):
     def __call__(self, input_file: str, **kwargs: Any) -> Generator[Row, None, None]:

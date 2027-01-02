@@ -6,11 +6,13 @@ import uuid
 from typing import Any
 
 from rich.console import Console
+from rich.markup import escape
 
 from . manage_loaders import (
-    Row,
     register_loader,
     detect_text_encoding,
+    skip_bom,
+    to_row,
 )
 from . manage_writers import (
     BaseWriter,
@@ -175,7 +177,7 @@ def load_json(
     else:
         console = Console()
     if not quiet:
-        console.log('loading json data from: ', input_file)
+        console.log('loading json data from: ', escape(str(input_file)))
     # NOTE:
     #   encoding の明示指定が無い場合は CSV/TSV と同じ自動判定に任せる
     #   (utf-8-sig は BOM 無しの UTF-8 も読める)。
@@ -183,8 +185,13 @@ def load_json(
     encoding = kwargs.get('encoding')
     if encoding is None:
         encoding = detect_text_encoding(input_file, console=console, quiet=quiet)
+    else:
+        encoding = skip_bom(input_file, encoding)
     with open(input_file, 'r', encoding=encoding) as f:
-        data = loads_json(f.read())
+        try:
+            data = loads_json(f.read())
+        except RecursionError as e:
+            raise ValueError(f'JSON is nested too deeply: {input_file}') from e
     if not isinstance(data, list):
         # NOTE:
         #   単一オブジェクトは1行データとして受理しない
@@ -197,8 +204,9 @@ def load_json(
             f'or use JSON Lines.'
         )
     for index, row in enumerate(data):
-        raise_if_not_object(row, f'item {index + 1} of {input_file}')
-        yield Row.from_dict(row)
+        where = f'item {index + 1} of {input_file}'
+        raise_if_not_object(row, where)
+        yield to_row(row, where)
 
 @register_writer('.json')
 class JsonWriter(BaseWriter):

@@ -9,6 +9,9 @@ if TYPE_CHECKING:
 
 from collections import OrderedDict
 
+from rich.console import Console
+from rich.markup import escape
+
 from ...logging import logger
 
 from ..functions.as_boolean import as_boolean
@@ -23,10 +26,67 @@ from .replace_string import setup_replace_action
 
 from . import types
 
+# NOTE:
+#   アクションごとに使えるオプション。assign-format と filter は
+#   オプションを取らず、書式や条件の一部として読むため、ここには無い。
+ACTION_OPTIONS: dict[str, list[str]] = {
+    'assign': ['default', 'required', 'ignore-empty'],
+    'assign-constant': ['type'],
+    'assign-id': ['context', 'reverse'],
+    'assign-length': [],
+    'cast': ['as', 'required', 'default'],
+    'filter-empty': [],
+    'filter-not-empty': [],
+    'join': ['delimiter'],
+    'omit': ['purge'],
+    'parse': ['as', 'required', 'default'],
+    'parse-json': ['required'],
+    'push': ['condition'],
+    'replace': ['old', 'new', 'count', 'recursive'],
+    'replace-string': ['old', 'new', 'count', 'recursive'],
+    'split': ['delimiter'],
+}
+
+def warn_unknown_options(
+    action_name: str,
+    str_action: str,
+    options: dict[str, str|bool],
+    console: Console | None = None,
+    no_warnings: bool = False,
+) -> None:
+    '''
+    アクションに無いオプションの名前を警告する。
+
+    NOTE:
+        以前は黙って無視しており、defualt=0 のように書き間違えると、
+        既定値や必須の指定が効かないまま出力ができていた。
+
+    Args:
+        action_name: アクションの名前。
+        str_action: アクションの文字列全体。
+        options: 指定されたオプション。
+        console: 警告の出力先。
+        no_warnings: 警告を抑止するかどうか (--no-warnings 対応)。
+    '''
+    if console is None or no_warnings or action_name not in ACTION_OPTIONS:
+        return
+    known = ACTION_OPTIONS[action_name]
+    unknown = [name for name in options if name not in known]
+    if not unknown:
+        return
+    supported = f'supported: {", ".join(known)}' if known else 'it takes no options'
+    console.log(
+        f'[yellow]warning: unknown option(s) {escape(str(unknown))} of the action '
+        f'{escape(repr(str_action))} were ignored ({supported}; '
+        f'an option value cannot contain a comma)[/yellow]'
+    )
+
 def setup_actions_with_args(
     config: Config,
     list_actions: list[str],
     action_delimiter: str = ':',
+    console: Console | None = None,
+    no_warnings: bool = False,
 ):
     logger.debug('list_actions: %s', list_actions)
     for str_action in list_actions:
@@ -61,6 +121,9 @@ def setup_actions_with_args(
                     options[key.strip()] = value.strip()
                 else:
                     options[str_option.strip()] = True
+        warn_unknown_options(
+            action_name, str_action, options, console, no_warnings,
+        )
         fields = str_fields.split(',')
         for field in fields:
             if '=' in field:

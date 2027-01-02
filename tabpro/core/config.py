@@ -8,6 +8,7 @@ from typing import (
 )
 
 from rich.console import Console
+from rich.markup import escape
 
 import yaml
 
@@ -23,6 +24,7 @@ from .actions.types import (
     AssignIdConfig,
     AssignLengthConfig,
     AssignConstantConfig,
+    FILTER_OPERATORS,
     FilterConfig,
     SplitConfig,
     PickConfig,
@@ -34,12 +36,14 @@ class Config:
     actions: list[BaseActionConfig] = dataclasses.field(default_factory=list)
     pick: list[PickConfig] = dataclasses.field(default_factory=list)
 
-class ConfigLoader(yaml.Loader):
+class ConfigLoader(yaml.SafeLoader):
     '''設定ファイル読み込み専用の Loader。
 
     NOTE:
         yaml.add_constructor を既定の yaml.Loader に対して呼ぶと
         プロセス全体の Loader が書き換わるため、専用サブクラスに閉じ込める。
+        設定に必要なのは文字列や数などの普通の値だけなので、Python の
+        オブジェクトを作るタグは受け付けない SafeLoader を基底にする。
     '''
 
 def construct_mapping_detecting_duplicates(
@@ -135,9 +139,9 @@ def warn_wrong_typed_process_keys(
         if expected is None or isinstance(value, expected):
             continue
         console.log(
-            f'[yellow]warning: process.{key} of the config file should be '
+            f'[yellow]warning: process.{escape(str(key))} of the config file should be '
             f'a {expected.__name__}, got {type(value).__name__} '
-            f'({value!r}), and it was ignored.[/yellow]'
+            f'({escape(repr(value))}), and it was ignored.[/yellow]'
         )
 
 def warn_duplicate_config_keys(
@@ -158,8 +162,8 @@ def warn_duplicate_config_keys(
     if not duplicate_keys or console is None or no_warnings:
         return
     console.log(
-        f'[yellow]warning: {where} contains duplicate key(s) '
-        f'{[str(key) for key in duplicate_keys]}; '
+        f'[yellow]warning: {escape(where)} contains duplicate key(s) '
+        f'{escape(str([str(key) for key in duplicate_keys]))}; '
         f'the last value wins.[/yellow]'
     )
 
@@ -253,8 +257,8 @@ def warn_unknown_config_keys(
     if console is None or no_warnings:
         return
     console.log(
-        f'[yellow]warning: {where} contains unknown key(s) '
-        f'{unknown}, which will be ignored. '
+        f'[yellow]warning: {escape(where)} contains unknown key(s) '
+        f'{escape(str(unknown))}, which will be ignored. '
         f'Known keys: {known_keys}[/yellow]'
     )
 
@@ -283,7 +287,7 @@ def warn_wrong_typed_process(
         console.log(
             f'[yellow]warning: process of the config file should be a '
             f'mapping, got {type(dict_process).__name__} '
-            f'({dict_process!r}), and it was ignored.[/yellow]'
+            f'({escape(repr(dict_process))}), and it was ignored.[/yellow]'
         )
 
 def setup_process_config(
@@ -465,14 +469,21 @@ def setup_process_filter_config(
                 raise ValueError(
                     f'operator is required for filter: {item}'
                 )
+            # NOTE: 1行目を処理する時点ではなく、設定を読む時点で誤りを伝える
+            if operator not in FILTER_OPERATORS:
+                raise ValueError(
+                    f'Unsupported operator: {operator} '
+                    f'(supported: {" ".join(FILTER_OPERATORS)})'
+                )
             # NOTE:
             #   真偽判定を使うと value: 0 や false が「必須欠落」と
             #   見なされてしまうため、キーの存在だけを確認する。
-            if 'value' not in item:
+            #   empty と not-empty は値と比べないので、省略できる。
+            if 'value' not in item and operator not in ['empty', 'not-empty']:
                 raise ValueError(
                     f'value is required for filter: {item}'
                 )
-            value = item['value']
+            value = item.get('value', '')
             config.actions.append(FilterConfig(
                 field = field,
                 operator = operator,
@@ -549,7 +560,8 @@ def setup_pick_with_args(
         console.log('list_fields:', list_fields)
     for field in list_fields:
         if '=' in field:
-            target, source = field.split('=')
+            # NOTE: 元の列名に '=' が含まれていてもよいように、最初の '=' だけで分ける
+            target, source = field.split('=', 1)
             config.pick.append(PickConfig(
                 target = target.strip(),
                 source = source.strip(),

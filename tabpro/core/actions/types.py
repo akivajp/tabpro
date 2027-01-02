@@ -67,6 +67,10 @@ class CastConfig(BaseActionConfig):
     assign_default: bool = False
     default_value: Any = None
 
+FILTER_OPERATORS = [
+    '==', '!=', '>', '>=', '<', '<=', '=~', 'not-in', 'empty', 'not-empty',
+]
+
 @dataclasses.dataclass
 class FilterConfig(BaseActionConfig):
     field: str

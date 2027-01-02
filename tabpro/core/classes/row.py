@@ -12,6 +12,7 @@ from typing import (
 )
 
 from ..constants import (
+    INPUT_FIELD,
     STAGING_FIELD,
 )
 
@@ -199,7 +200,56 @@ class Row(Mapping):
                     ):
                         del self.flat[flat_key]
         set_nested_field_value(self.nested, key, value)
-        set_flat_field_value(self.flat, key, value)
+        # NOTE:
+        #   入力値の記録は、行そのものより1段深い。読み込めた行が記録の時点で
+        #   上限を超えないよう、その分を数えない。
+        depth = -1 if key == f'{STAGING_FIELD}.{INPUT_FIELD}' else 0
+        set_flat_field_value(self.flat, key, value, depth)
+
+    def replace(
+        self,
+        key: str,
+        value: Any,
+    ) -> None:
+        '''
+        値を書き換え、食い違うことになった古い列をフラット表現から取り除く。
+
+        オブジェクトを null や文字列で置き換えたときの子の列と、その逆の
+        ときの元の列が対象。残っていると、CSV と JSON で違う値が出力される。
+
+        NOTE:
+            代入 (row[key] = value) では取り除かない。見出しに 'Q1' と 'Q1.1' が
+            ある CSV では、どちらも値を持つ別々の列であるため。
+
+        Args:
+            key: 書き換えるキー。ドット区切りでネストを辿る。
+            value: 新しい値。
+        '''
+        current, found = get_nested_field_value(self.nested, key)
+        if (
+            found and isinstance(current, dict) and not isinstance(value, dict)
+            # NOTE: 'Q1' も 'Q1.1' も列として持つ行
+            and key not in self.flat
+        ):
+            prefix = f'{key}.'
+            for flat_key in list(self.flat):
+                if (
+                    isinstance(flat_key, str) and flat_key.startswith(prefix)
+                    and flat_key != prefix
+                ):
+                    del self.flat[flat_key]
+        names = split_path_all(key)
+        # NOTE: 新しくオブジェクトになる、途中のキーを求めておく
+        replaced = []
+        for length in range(1, len(names) + 1):
+            parent = '.'.join(names[:length])
+            old, found = get_nested_field_value(self.nested, parent)
+            if found and not isinstance(old, dict):
+                replaced.append(parent)
+        self[key] = value
+        for parent in replaced:
+            if isinstance(get_nested_field_value(self.nested, parent)[0], dict):
+                self.flat.pop(parent, None)
 
     def __contains__(self, key):
         if self._prefix:

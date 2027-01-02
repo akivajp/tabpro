@@ -8,6 +8,10 @@ from . extensions import io_json  # noqa: F401
 from . extensions import io_jsonl  # noqa: F401
 
 from . loader import Loader
+from . writer import (
+    abort_writers,
+    close_writers,
+)
 from . extensions.manage_writers import (
     BaseWriter as Writer,
     check_writer,
@@ -21,7 +25,9 @@ get_loader = Loader
 __all__ = [
     'Loader',
     'Writer',
+    'abort_writers',
     'check_writer',
+    'close_writers',
     'get_loader',
     'get_writer',
     'raise_error_if_output_overlaps',

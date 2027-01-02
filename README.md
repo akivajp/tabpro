@@ -57,8 +57,9 @@ warning: book.xlsx has 3 sheets; reading only 'first' and skipping
 ```
 
 `--sheet NAME` picks one, and `--all-sheets` reads every visible sheet in
-order, recording which sheet each row came from in the staging area. Both are
-accepted by `convert`, `aggregate` and `validate`.
+order, recording which sheet each row came from in the staging area. Every
+command accepts both. In `merge` and `compare` they apply to all the Excel
+inputs; if the sheet names differ, extract one of them with `convert` first.
 
 Nested JSON values are flattened to dot-separated columns when written to CSV/TSV/Excel (`user.name`), and rebuilt into nested objects when
 written back to JSON/JSON Lines. A dot at the start or the end of a column name,
@@ -167,9 +168,10 @@ To see the staging area instead of discarding it, pass `--output-debug`.
 
 ### Tracing a row back to where it came from
 
-Every command records, in the staging area, the file and row index a row came
-from (the index leaves out the header and starts at 0). Crucially, **a row that already carries that information keeps it**: it
-is not overwritten with the name of whatever intermediate file it passed
+`convert` and `merge` record, in the staging area, the file and row index a row
+came from (the index leaves out the header and starts at 0). `validate` and `sort`
+do not add a record, but keep the one the input already carries. Crucially,
+**a row that already carries that information keeps it**: it is not overwritten with the name of whatever intermediate file it passed
 through. So a pipeline can carry the origin all the way to the end and drop it
 only at the last step.
 
@@ -185,8 +187,9 @@ tabpro convert checked.jsonl --output delivery.jsonl      # origin dropped
 
 `merge` records the base row's origin by default, and with `--use-staging`
 a corrected row instead points at the correction it came from. `validate`
-carries the origin through too, so a rejected row states both where it came
-from and what was wrong with it.
+carries the origin through too: if its input has the record, a rejected row
+states both where it came from and what was wrong with it. Otherwise, use
+`--report`, which gives the file and row index of every violation.
 
 ## Commands
 
@@ -215,7 +218,7 @@ tabpro convert [options] <input_file>... --output <output_file>
 | `--output-debug` | Keep the staging area in the output |
 | `--limit` | Load only the first N rows of each input file |
 | `--encoding` | Text encoding of CSV/TSV/JSON/JSONL input (default: auto-detected among UTF-8 (BOM tolerated), UTF-16 with a BOM, Shift-JIS and EUC-JP; an explicit value is used strictly) |
-| `--no-warnings`, `--no-warn` | Suppress warnings (config file issues, `--ignore` entries that matched no row, `--pick` columns that matched no row) |
+| `--no-warnings`, `--no-warn` | Suppress warnings (config file issues, unknown action options, `--ignore` entries that matched no row, `--pick` columns that matched no row) |
 
 
 Multiple input files are concatenated. `--output-file-filtered-out` is the
@@ -240,7 +243,7 @@ overwrites the corresponding field of the matching base row.
 | `--previous-files`, `--previous`, `--old`, `-P` | Base files |
 | `--modification-files`, `--new`, `-M` | Files holding the corrections |
 | `--keys`, `-K` | Primary key columns |
-| `--merge-fields` | Limit the merge to these fields (default: every field of the correction file) |
+| `--merge-fields` | Limit the merge to these fields (default: every field of the correction file). A field found in no correction row is reported with a warning |
 | `--output-base-data-file`, `--output-base` | All base rows, with corrections applied |
 | `--output-modified-data-file`, `--output-modified` | Only the rows that were corrected |
 | `--output-remaining-data-file`, `--output-remaining` | Only the rows that were **not** corrected |
@@ -250,6 +253,8 @@ overwrites the corresponding field of the matching base row.
 | `--merge-staging`, `--use-staging` | Carry the staging area across the merge |
 | `--limit` | Load only the first N rows of each input file (applies to both sides) |
 | `--encoding` | Text encoding of CSV/TSV/JSON/JSONL input (default: auto-detected among UTF-8 (BOM tolerated), UTF-16 with a BOM, Shift-JIS and EUC-JP; an explicit value is used strictly) |
+| `--sheet` | Excel sheet to read (default: the first visible one) |
+| `--all-sheets` | Read every visible sheet of an Excel workbook |
 
 > **`--merge-staging` replaces the whole staging area.** The staging
 > subtree of a correction row overwrites the base row's staging as a
@@ -266,7 +271,8 @@ and present only in the files `merge` writes. If you do not want the
 block in a final artifact, run `convert` on the merged file.
 
 `--output-remaining-data-file` is what tells you which rows are still
-waiting for someone to look at them.
+waiting for someone to look at them. When there are none, a CSV, TSV or Excel
+output still has its header.
 
 ### aggregate — profile a table before trusting it
 
@@ -350,7 +356,7 @@ has to report that the data did not meet the spec.
 | `--report` | The list of violations, one row each |
 | `--limit` | Load only the first N rows of each input file |
 | `--encoding` | Text encoding of CSV/TSV/JSON/JSONL input (default: auto-detected among UTF-8 (BOM tolerated), UTF-16 with a BOM, Shift-JIS and EUC-JP; an explicit value is used strictly) |
-| `--no-warnings`, `--no-warn` | Suppress warnings (unknown keys in the schema file) |
+| `--no-warnings`, `--no-warn` | Suppress warnings (unknown or duplicate keys in the schema file) |
 | `--sheet` | Excel sheet to read (default: the first visible one) |
 | `--all-sheets` | Read every visible sheet of an Excel workbook |
 
@@ -432,6 +438,10 @@ go straight back to whoever filled the form in. The index starts at 0 for the
 first data row, so without blank rows it is 2 less than the row number Excel
 shows.
 
+When there is no violation, a CSV, TSV or Excel report still has its header, and
+so does the file for the valid rows when there are none. The file for the
+invalid rows is empty when every row is valid.
+
 The exit status is meant to be used from a script:
 
 | Status | Meaning |
@@ -466,6 +476,8 @@ tabpro sort [options] <input_file>... --sort-keys <key>... --output <output_file
 | `--numeric`, `-N` | Sort numeric values in numeric order |
 | `--limit` | Load only the first N rows of each input file |
 | `--encoding` | Text encoding of CSV/TSV/JSON/JSONL input (default: auto-detected among UTF-8 (BOM tolerated), UTF-16 with a BOM, Shift-JIS and EUC-JP; an explicit value is used strictly) |
+| `--sheet` | Excel sheet to read (default: the first visible one) |
+| `--all-sheets` | Read every visible sheet of an Excel workbook |
 
 
 Values are compared as they are read, so numeric columns coming from CSV
@@ -492,6 +504,8 @@ with `+`.
 | `--output-path`, `--output`, `-O` | Output file path |
 | `--limit` | Load only the first N rows of each input file (applies to both files) |
 | `--encoding` | Text encoding of CSV/TSV/JSON/JSONL input (default: auto-detected among UTF-8 (BOM tolerated), UTF-16 with a BOM, Shift-JIS and EUC-JP; an explicit value is used strictly) |
+| `--sheet` | Excel sheet to read (default: the first visible one) |
+| `--all-sheets` | Read every visible sheet of an Excel workbook |
 
 ## Actions
 
@@ -503,7 +517,8 @@ Actions are given to `convert` via `--do`, one string per action:
 
 `<fields>` is a comma-separated list of `target=source` pairs — a bare name
 means target and source are the same. `<options>` is a comma-separated list
-of `key=value` pairs or bare flags. Remember that results land in staging,
+of `key=value` pairs or bare flags; a name the action does not have is ignored
+with a warning. Remember that results land in staging,
 so `--pick` decides what actually reaches the output.
 
 Actions run in the order given. `--do` can be repeated or take several
@@ -617,6 +632,7 @@ process:
 
   # Keep only matching rows.
   # operator: == != > >= < <= =~ not-in empty not-empty
+  # (`empty` and `not-empty` need no value)
   filter:
     - field: status
       operator: '=='
@@ -664,6 +680,8 @@ process:
 - **Action options cannot contain a comma**, because options are themselves
   comma-separated. `split:t=s:delimiter=,` does not work.
 - **`sort` compares values as they are read**, so CSV columns sort as text.
+- **Objects can be nested up to 100 levels deep.** A deeper one stops with an
+  error that gives its location.
 - **Array values do not survive a trip through CSV/TSV/Excel.** They are
   written as their text representation (`['a', 'b']`) and read back as that
   one string, not as an array again. Use the `join` action to flatten an

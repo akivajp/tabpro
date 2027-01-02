@@ -10,6 +10,8 @@ from typing import (
 
 # 3-rd party modules
 
+from rich.markup import escape
+
 
 # local
 
@@ -69,6 +71,8 @@ def merge(
     use_staging: bool = False,
     limit: int | None = None,
     encoding: str | None = None,
+    sheet: str | None = None,
+    all_sheets: bool = False,
 ):
     progress = Progress(
         #redirect_stdout = False,
@@ -87,6 +91,18 @@ def merge(
     all_modified_rows = []
     list_ignored_keys = []
     num_modified = 0
+    # NOTE: 1行も書かない出力に見出しだけを書くため、元の表の列を覚えておく
+    base_columns: list[str] | None = None
+    # NOTE: 列名の間違いを最後に警告するため、まだ見つかっていない列を覚えておく
+    unfound_merge_fields = list(merge_fields or [])
+    num_modification_rows = 0
+    # NOTE:
+    #   CSV などの平らな表だけを扱うときは、'Q1' と 'Q1.1' がどちらも値を持つ
+    #   別々の列でありうる。JSON が含まれるときだけ、入れ子の列とみなす。
+    has_nested_input = any(
+        str(path).lower().endswith(('.json', '.jsonl'))
+        for path in previous_files + modification_files
+    )
     if use_staging:
         merge_staging = True
     # NOTE:
@@ -131,6 +147,8 @@ def merge(
             progress=progress,
             limit=limit,
             encoding=encoding,
+            sheet=sheet,
+            all_sheets=all_sheets,
         )
         #for index, row in enumerate(tqdm(
         #    loader,
@@ -146,6 +164,8 @@ def merge(
                 previous_file,
                 index,
             )
+            if base_columns is None:
+                base_columns = list(row.flat.keys())
             primary_key = get_primary_key(row, keys)
             # NOTE:
             #   照合には型を正準化したキーを用いる。入力形式によっては
@@ -160,6 +180,15 @@ def merge(
                     )
             dict_key_to_row[match_key] = row
             all_base_rows.append(row)
+        if base_columns is None and loader.columns:
+            # NOTE: 行があれば付いていたはずの、出どころの列も含める
+            base_columns = list(dict.fromkeys([
+                *loader.columns,
+                *(
+                    f'{STAGING_FIELD}.{field}' for field in
+                    [FILE_FIELD, FILE_ROW_INDEX_FIELD, ROW_INDEX_FIELD]
+                ),
+            ]))
     for modification_file in modification_files:
         if not os.path.exists(modification_file):
             raise FileNotFoundError(f'File not found: {modification_file}')
@@ -168,6 +197,8 @@ def merge(
             progress=progress,
             limit=limit,
             encoding=encoding,
+            sheet=sheet,
+            all_sheets=all_sheets,
         )
         for index, row in enumerate(progress.track(
             loader,
@@ -178,6 +209,12 @@ def merge(
                 modification_file,
                 index,
             )
+            num_modification_rows += 1
+            if unfound_merge_fields:
+                unfound_merge_fields = [
+                    field for field in unfound_merge_fields
+                    if not search_column_value(row.nested, field)[1]
+                ]
             primary_key = get_primary_key(row, keys)
             match_key = make_match_key(primary_key)
             if match_key not in dict_key_to_row:
@@ -217,12 +254,24 @@ def merge(
                 #logger.debug('found: %s', found)
                 #logger.debug('value: %s', value)
                 if found:
-                    target_row[field] = value
+                    if has_nested_input:
+                        target_row.replace(field, value)
+                    else:
+                        target_row[field] = value
             set_modified_keys.add(match_key)
             set_modified_row_ids.add(id(target_row))
             num_modified += 1
     console.log('# modifications: ', num_modified)
     console.log('# modified rows: ', len(all_modified_rows))
+    if unfound_merge_fields and num_modification_rows > 0:
+        # NOTE:
+        #   列名を間違えると、何も反映されないのに、修正した件数だけが
+        #   表示されて正常に終わっていた。
+        console.log(
+            f'[yellow]warning: --merge-fields column(s) '
+            f'{escape(str(unfound_merge_fields))} were not found in any row of '
+            f'the modification files and were not merged.[/yellow]'
+        )
     if ignore_not_found:
         logger.debug('# ignored keys: %s', len(list_ignored_keys))
     if output_base_data_file:
@@ -230,12 +279,14 @@ def merge(
             all_base_rows,
             output_base_data_file,
             progress=progress,
+            columns=base_columns,
         )
     if output_modified_data_file:
         save(
             all_modified_rows,
             output_modified_data_file,
             progress=progress,
+            columns=base_columns,
         )
     if output_remaining_data_file:
         # NOTE:
@@ -250,5 +301,6 @@ def merge(
             remaining_rows,
             output_remaining_data_file,
             progress=progress,
+            columns=base_columns,
         )
     progress.stop()

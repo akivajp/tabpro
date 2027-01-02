@@ -1,3 +1,4 @@
+import contextlib
 import re
 import zipfile
 
@@ -50,6 +51,41 @@ def to_cell_value(value: Any) -> Any:
         return str(value)
     return value
 
+@contextlib.contextmanager
+def reading_excel(input_file: str) -> Generator[None, None, None]:
+    '''
+    Excel の読み込み中の例外を、ファイル名を付けた ValueError にする。
+
+    NOTE:
+        壊れ方によって、zipfile・zlib・XML・xlrd などの例外がそのまま届く。
+        種類を並べても漏れるため、ファイルの外の問題 (権限やメモリの不足、
+        ライブラリが無い場合) 以外は、全て読めないファイルとして扱う。
+
+    Args:
+        input_file: Excel ファイルのパス。
+
+    Raises:
+        ValueError: ファイルを読めない場合。
+    '''
+    try:
+        yield
+    except zipfile.BadZipFile as e:
+        raise ValueError(
+            f'{input_file} is not a valid .xlsx file '
+            f'(it may be damaged, encrypted, or in another format)'
+        ) from e
+    except Exception as e:
+        # NOTE: openpyxl は、中身の不足も errno の無い OSError で知らせる
+        if (
+            isinstance(e, (MemoryError, ImportError))
+            or getattr(e, 'errno', None) is not None
+        ):
+            raise
+        raise ValueError(
+            f'{input_file} could not be read as an Excel file '
+            f'(it may be damaged): {type(e).__name__}: {e}'
+        ) from e
+
 def get_sheet_names(
     input_file: str,
 ) -> tuple[list[str], list[str]]:
@@ -64,13 +100,7 @@ def get_sheet_names(
     '''
     if input_file.lower().endswith('.xlsx'):
         # NOTE: read_only にしないとブック全体をメモリに展開してしまう
-        try:
-            workbook = openpyxl.load_workbook(input_file, read_only=True)
-        except zipfile.BadZipFile as e:
-            raise ValueError(
-                f'{input_file} is not a valid .xlsx file '
-                f'(it may be damaged, encrypted, or in another format)'
-            ) from e
+        workbook = openpyxl.load_workbook(input_file, read_only=True)
         try:
             names = list(workbook.sheetnames)
             visible = [
@@ -110,7 +140,8 @@ def select_sheets(
     Raises:
         ValueError: 指定されたシートが存在しない、または可視シートが無い場合。
     '''
-    names, visible = get_sheet_names(input_file)
+    with reading_excel(input_file):
+        names, visible = get_sheet_names(input_file)
     logger.debug('sheet names: %s', names)
     if sheet is not None:
         if sheet not in names:
@@ -129,8 +160,9 @@ def select_sheets(
         #   以前は複数シートがあっても最初の1枚だけを黙って読んでいたため、
         #   残りのシートのデータが何の表示も無く欠落していた。
         console.log(
-            f'[yellow]warning: {input_file} has {len(candidates)} sheets; '
-            f'reading only {candidates[0]!r} and skipping {candidates[1:]}. '
+            f'[yellow]warning: {escape(input_file)} has {len(candidates)} sheets; '
+            f'reading only {escape(repr(candidates[0]))} '
+            f'and skipping {escape(str(candidates[1:]))}. '
             f'Use --sheet to choose one, or --all-sheets to read them all.'
             f'[/yellow]'
         )
@@ -207,34 +239,35 @@ def load_workbook_rows(
     # NOTE: データの行が無い入力でも、見出しを呼び出し側へ伝える
     on_columns = kwargs.get('on_columns')
     if not quiet:
-        console.log(f'Loading {label} data from: ', input_file)
+        console.log(f'Loading {label} data from: ', escape(input_file))
     target_sheets = select_sheets(
         input_file, sheet, all_sheets, console, quiet,
     )
     for sheet_name in target_sheets:
         if all_sheets and not quiet:
-            console.log('reading sheet: ', sheet_name)
+            console.log('reading sheet: ', escape(sheet_name))
         # NOTE:
         #   Excel で勝手に日時データなどに変換されてしまうことを防ぐため、
         #   全ての値を文字列として読み込む。
-        df = pd.read_excel(
-            input_file,
-            sheet_name=sheet_name,
-            dtype=str,
-            # NOTE:
-            #   pandas の既定では 'NA'・'None'・'null'・'N/A' などの文字列も
-            #   欠損とみなされ、国コードの NA (ナミビア) のような値が
-            #   黙って消えていた。空のセルだけを欠損として扱う。
-            keep_default_na=False,
-            na_values=[''],
-            header=None if no_header else 0,
-        )
-        if not no_header:
-            df.columns = restore_duplicate_headers(
-                list(df.columns), input_file, sheet_name,
+        with reading_excel(input_file):
+            df = pd.read_excel(
+                input_file,
+                sheet_name=sheet_name,
+                dtype=str,
+                # NOTE:
+                #   pandas の既定では 'NA'・'None'・'null'・'N/A' などの文字列も
+                #   欠損とみなされ、国コードの NA (ナミビア) のような値が
+                #   黙って消えていた。空のセルだけを欠損として扱う。
+                keep_default_na=False,
+                na_values=[''],
+                header=None if no_header else 0,
             )
-            if on_columns:
-                on_columns([str(column) for column in df.columns])
+            if not no_header:
+                df.columns = restore_duplicate_headers(
+                    list(df.columns), input_file, sheet_name,
+                )
+        if not no_header and on_columns:
+            on_columns([str(column) for column in df.columns])
         # NOTE: NaN を None に変換しておかないと厄介
         df = df.replace([np.nan], [None])
         for _, series in df.iterrows():

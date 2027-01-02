@@ -101,7 +101,7 @@ def assign_id(
     if config.reverse:
         value, found = search_column_value(row.nested, config.target)
         if type(value) is str:
-            if value.isdigit():
+            if value.isdecimal():
                 value = int(value)
         if type(value) is int:
             field_id = value

@@ -4,6 +4,7 @@
 import argparse
 import os
 import re
+import signal
 import sqlite3
 import sys
 
@@ -14,6 +15,15 @@ import yaml
 from . logging import logger
 
 from . import __version__
+
+class Terminated(BaseException):
+    '''SIGTERM を受け取ったときに送出される。'''
+
+def raise_terminated(signum, frame) -> None:
+    '''SIGTERM を例外に変え、書きかけの一時ファイルを消す後始末を通す。'''
+    # NOTE: 後始末の途中で再び届いたら、すぐに終われるようにする
+    signal.signal(signum, signal.SIG_DFL)
+    raise Terminated
 
 def parse_and_run(
     parser: argparse.ArgumentParser,
@@ -36,15 +46,28 @@ def parse_and_run(
         logger.debug('args: %s', args)
         if args.handler:
             from . core.progress import stop_active_progresses
+            # NOTE: 呼び出し元が無視するように決めている場合は、それに従う
+            handles_sigterm = signal.getsignal(signal.SIGTERM) == signal.SIG_DFL
+            if handles_sigterm:
+                signal.signal(signal.SIGTERM, raise_terminated)
             try:
                 args.handler(args)
             finally:
                 stop_active_progresses()
+                if handles_sigterm:
+                    signal.signal(signal.SIGTERM, signal.SIG_DFL)
             # NOTE: パイプの先が閉じていれば、終了処理の前にここで検出する
             sys.stdout.flush()
         else:
             parser.print_help()
             sys.exit(1)
+    except KeyboardInterrupt:
+        # NOTE: 利用者が止めたので、トレースバックは出さない (128 + SIGINT)
+        print('interrupted', file=sys.stderr)
+        sys.exit(130)
+    except Terminated:
+        print('terminated', file=sys.stderr)
+        sys.exit(143)
     except BrokenPipeError:
         # NOTE:
         #   head などが先に終わった場合。利用者の誤りではないため、何も
@@ -68,6 +91,8 @@ def parse_and_run(
         UnicodeDecodeError,
         # NOTE: 設定ファイルの YAML 構文エラー (ValueError の継承外)
         yaml.YAMLError,
+        # NOTE: 入れ子の深すぎる入力や設定ファイル
+        RecursionError,
     ) as e:
         if verbose or os.environ.get('DEBUG', '').lower() in ['1', 'true', 'yes', 'on']:
             raise

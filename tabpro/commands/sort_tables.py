@@ -13,6 +13,8 @@ def run(
         sort_keys=args.sort_keys,
         reverse=args.reverse,
         numeric=args.numeric,
+        sheet=args.sheet,
+        all_sheets=args.all_sheets,
         limit=args.limit,
         encoding=args.encoding,
     )
@@ -55,6 +57,17 @@ def setup_parser(
             'Sort numeric values in numeric order instead of '
             'the default lexicographic order'
         ),
+    )
+    parser.add_argument(
+        '--sheet',
+        type=str,
+        default=None,
+        help='Name of the Excel sheet to read (default: the first visible one)',
+    )
+    parser.add_argument(
+        '--all-sheets',
+        action='store_true',
+        help='Read every visible sheet of an Excel workbook',
     )
     parser.add_argument(
         '--limit',

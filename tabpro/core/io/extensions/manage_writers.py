@@ -74,9 +74,21 @@ def save(
     rows: list[Row],
     output_file: str,
     progress: Progress | None = None,
+    columns: list[str] | None = None,
 ):
+    '''
+    全ての行をファイルに書き出す。
+
+    Args:
+        rows: 書き出す行。
+        output_file: 出力先のパス。
+        progress: 進捗表示に用いる Progress。
+        columns: 1行も無い場合に、見出しとして書く列名。
+    '''
     with get_writer(output_file, progress=progress) as writer:
         writer.push_rows(rows)
+        if not rows and columns:
+            writer.write_header_only(columns)
 
 def raise_error_if_output_overlaps(
     outputs: list[tuple[str | None, str]],

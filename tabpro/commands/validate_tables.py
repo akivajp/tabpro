@@ -95,6 +95,6 @@ def setup_parser(
     parser.add_argument(
         '--no-warnings', '--no-warn',
         action='store_true',
-        help='Suppress warnings (unknown keys in the schema file)',
+        help='Suppress warnings (unknown or duplicate keys in the schema file)',
     )
     parser.set_defaults(handler=run)

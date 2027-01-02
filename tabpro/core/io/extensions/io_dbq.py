@@ -22,6 +22,7 @@ from typing import (
 import yaml
 
 from rich.console import Console
+from rich.markup import escape
 
 from ... classes.row import Row
 from ... progress import Progress
@@ -64,13 +65,36 @@ def expand_variables(
         return os.environ[name]
     return regex_variable.sub(replace, value)
 
+# 行コメント・ブロックコメント・引用符の中
+regex_sql_token = re.compile(
+    r'''--[^\n]*|/\*.*?\*/|'[^']*'|"[^"]*"''', re.S,
+)
+
+# NOTE:
+#   データベースによって、引用符やコメントの終わりの位置が変わる書き方。
+#   バックスラッシュと # は MySQL、$ の引用は PostgreSQL、[ ] は SQL Server、
+#   ` は MySQL と SQLite、入れ子のコメントは PostgreSQL。
+regex_sql_ambiguous = re.compile(r'[\\#\[`]|\$\w*\$|/\*(?:(?!\*/).)*/\*', re.S)
+
 def strip_sql_comments(
     query: str,
 ) -> str:
-    '''SQL からコメントを取り除く (先頭の命令を判定するため)。'''
-    without_block = re.sub(r'/\*.*?\*/', ' ', query, flags=re.S)
-    without_line = re.sub(r'--[^\n]*', ' ', without_block)
-    return without_line.strip()
+    '''
+    SQL からコメントと、引用符の中の文字を取り除く (命令の判定のため)。
+
+    NOTE:
+        コメントと引用符は、先頭から順に読んで見分ける。別々に取り除くと、
+        文字列の中の '--' をコメントとみなして、後ろの命令を見落とす。
+        引用符の終わりがデータベースによって変わりうるクエリでは、
+        引用符の中を残し、そこに ';' があれば断る。
+    '''
+    is_ambiguous = regex_sql_ambiguous.search(query) is not None
+    def replace(matched: re.Match) -> str:
+        token = matched.group(0)
+        if token[0] in '-/':
+            return ' '
+        return token if is_ambiguous else token[0] * 2
+    return regex_sql_token.sub(replace, query).strip()
 
 def ensure_read_only(
     query: str,
@@ -255,7 +279,7 @@ def load_dbq(
     url, query = load_query_spec(input_file)
     if not quiet:
         # NOTE: URL には認証情報が含まれうるため、そのままは表示しない
-        console.log('querying database: ', mask_url(url))
+        console.log('querying database: ', escape(mask_url(url)))
     if url.startswith('sqlite://'):
         iterator = iter_sqlite_rows(url, query)
     else:

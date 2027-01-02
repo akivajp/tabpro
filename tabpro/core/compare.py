@@ -63,6 +63,8 @@ def compare(
     compare_keys: list[str] | None = None,
     limit: int | None = None,
     encoding: str | None = None,
+    sheet: str | None = None,
+    all_sheets: bool = False,
 ):
     progress = Progress(
         #redirect_stdout = False,
@@ -72,8 +74,8 @@ def compare(
     console = progress.console
     #console.log('previous files: ', previous_files)
     #console.log('modification files: ', modification_files)
-    console.log('file1: ', path1)
-    console.log('file2: ', path2)
+    console.log('file1: ', escape(str(path1)))
+    console.log('file2: ', escape(str(path2)))
     console.log('query keys: ', query_keys)
     console.log('compare keys: ', compare_keys)
     list_dict_key_to_row: list[dict[Any, Row]] = [{},{}]
@@ -86,11 +88,14 @@ def compare(
         check_writer(output_path)
     # NOTE: progress を渡さないと、読み込みのメッセージが標準出力に出る
     loaders = [
-        get_loader(path, progress=progress, limit=limit, encoding=encoding)
+        get_loader(
+            path, progress=progress, limit=limit, encoding=encoding,
+            sheet=sheet, all_sheets=all_sheets,
+        )
         for path in [path1, path2]
     ]
     for loader_index, loader in enumerate(loaders):
-        console.log('loading file: ', [path1, path2][loader_index])
+        console.log('loading file: ', escape(str([path1, path2][loader_index])))
         dict_key_to_row = list_dict_key_to_row[loader_index] = {}
         for row_index, row in enumerate(loader):
             query_value = get_primary_key(row, query_keys)

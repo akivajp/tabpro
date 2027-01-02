@@ -4,20 +4,23 @@ from collections import OrderedDict
 
 from .split_path import split_path
 
+# NOTE:
+#   番号かどうかは isdecimal() で調べる。isdigit() は '①' や '²' でも True に
+#   なるが、int() では変換できず、そのような列名を指定すると止まっていた。
 def get_nested_field_value(
     data: OrderedDict | list,
     #field: str,
     field: str | int,
 ):
     if isinstance(data, list):
-        if field.isdigit():
+        if field.isdecimal():
             index = int(field)
             if index < len(data):
                 return data[index], True
             return None, False
         field, rest = split_path(field)
         if rest is not None:
-            if field.isdigit():
+            if field.isdecimal():
                 index = int(field)
                 if index < len(data):
                     return get_nested_field_value(data[index], rest)
@@ -31,7 +34,7 @@ def get_nested_field_value(
             if str_field in data:
                 return data[str_field], True
         elif isinstance(field, str):
-            if field.isdigit():
+            if field.isdecimal():
                 index = int(field)
                 if index in data:
                     return data[index], True

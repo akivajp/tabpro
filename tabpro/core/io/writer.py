@@ -13,6 +13,7 @@ from typing import (
 
 import pandas as pd
 from rich.console import Console
+from rich.markup import escape
 
 from ..classes.row import Row
 
@@ -204,6 +205,7 @@ class BaseWriter:
         self.num_rows: int = 0
         self.fobj: IO | None = None
         self.output: ReplacingFile | None = None
+        self.prepared: bool = False
         self.finished: bool = False
         self.progress: Progress | None = progress
         self.task_id: TaskID | None = None
@@ -228,7 +230,7 @@ class BaseWriter:
             if self.progress:
                 if self.task_id is None:
                     console = self._get_console()
-                    console.log('Writing into: ', self.target)
+                    console.log('Writing into: ', escape(str(self.target)))
                     self.task_id = self.progress.add_task(
                         'Writing rows...',
                     )
@@ -285,8 +287,14 @@ class BaseWriter:
     def _finish(self) -> None:
         '''全ての行を書いた後、出力先を置き換える前に行う処理。'''
 
-    def close(self):
-        if self.finished:
+    def prepare(self) -> None:
+        '''
+        出力先を置き換える直前まで、書き出しを済ませる。
+
+        複数の出力を close_writers() でまとめて確定するためのもので、
+        失敗した場合は書き出しを取りやめる。
+        '''
+        if self.finished or self.prepared:
             return
         # NOTE:
         #   rows が空リスト (または1行も追加されなかった None) の場合も
@@ -298,12 +306,21 @@ class BaseWriter:
                     self.rows = []
                 if not self.quiet:
                     console = self._get_console()
-                    console.log(f'writing {len(self.rows)} rows into: ', self.target)
+                    console.log(
+                        f'writing {len(self.rows)} rows into: ',
+                        escape(str(self.target)),
+                    )
                 self._write_all_rows()
             self._finish()
         except BaseException:
             self.abort()
             raise
+        self.prepared = True
+
+    def close(self):
+        if self.finished:
+            return
+        self.prepare()
         self.finished = True
         self.fobj = None
         if self.output:
@@ -338,3 +355,31 @@ class BaseWriter:
     def __del__(self):
         self.close()
         return
+
+def abort_writers(writers: list[BaseWriter | None]) -> None:
+    '''
+    複数の出力の書き出しを、全て取りやめる。
+
+    Args:
+        writers: 対象の writer。None の項目は無視する。
+    '''
+    for writer in writers:
+        if writer:
+            writer.abort()
+
+def close_writers(writers: list[BaseWriter | None]) -> None:
+    '''
+    複数の出力を、全て書き終えてからまとめて確定する。
+
+    NOTE:
+        1つずつ閉じると、ある出力の書き出しに失敗したときに、
+        ほかの出力だけが新しい内容に置き換わってしまう。
+
+    Args:
+        writers: 対象の writer。None の項目は無視する。
+    '''
+    opened = [writer for writer in writers if writer]
+    for writer in opened:
+        writer.prepare()
+    for writer in opened:
+        writer.close()

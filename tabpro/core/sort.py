@@ -99,6 +99,8 @@ def sort(
     numeric: bool = False,
     limit: int | None = None,
     encoding: str | None = None,
+    sheet: str | None = None,
+    all_sheets: bool = False,
 ):
     progress = Progress(
         redirect_stdout = False,
@@ -110,6 +112,8 @@ def sort(
     if output_file:
         check_writer(output_file)
     all_input_row_items: list[tuple[Any, Row]] = []
+    # NOTE: 1行も無い場合に見出しだけを書くため、入力の見出しを覚えておく
+    input_columns: list[str] | None = None
     for input_file in input_files:
         if not os.path.exists(input_file):
             raise FileNotFoundError(f'File not found: {input_file}')
@@ -118,12 +122,16 @@ def sort(
             progress=progress,
             limit=limit,
             encoding=encoding,
+            sheet=sheet,
+            all_sheets=all_sheets,
         )
         for index, row in enumerate(loader):
             primary_key = get_primary_key(row, sort_keys)
             all_input_row_items.append(
                 (make_sort_key(primary_key, numeric), row)
             )
+        if input_columns is None:
+            input_columns = loader.columns
     # NOTE:
     #   空入力でもエラーにせず空のファイルを出力する。
     #   convert と同様に、上流の filter で全行が除外された場合など
@@ -168,4 +176,7 @@ def sort(
         ) as writer:
             for key, row in all_input_row_items:
                 writer.push_row(row)
+            if not all_input_row_items:
+                # NOTE: 見出しに同じ列名が2つあっても、出力の列は1つになる
+                writer.write_header_only(list(dict.fromkeys(input_columns or [])))
     progress.stop()

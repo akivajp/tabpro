@@ -4572,3 +4572,521 @@ def test_excel_duplicate_headers_resolve_last_wins(tmp_path: Path):
     rows = [dict(row.items()) for row in Loader(str(tmp_path / 'book.xlsx'), quiet=True)]
     # NOTE: 初めから 'x.1' という名前の列は、そのまま残す
     assert rows == [{'id': 'b', 'x': 'c', 'x.1': 'd'}]
+
+# --- 壊れた入力・特殊な列名・途中の失敗 --------------------------------------
+
+def shown_text(capsys) -> str:
+    """端末への表示を、折り返しを取り除いて返す。"""
+    captured = capsys.readouterr()
+    return ' '.join((captured.out + captured.err).split())
+
+def test_circled_digit_column_names(tmp_path: Path):
+    """回帰テスト: '①' のような、int() で変換できない数字の列を指定できること。"""
+    source = write_file(tmp_path / 'in.csv', '①,②\n1,2\n')
+    convert(
+        input_files=[str(source)],
+        output_file=str(tmp_path / 'out.jsonl'),
+        list_actions=['assign:a=②'],
+        list_pick_columns=['①', 'a'],
+    )
+    assert read_jsonl(tmp_path / 'out.jsonl') == [{'①': '1', 'a': '2'}]
+    row = Row.from_dict({'items': ['x']})
+    assert '①' not in row and 'items.①' not in row
+    row['items.①'] = 'y'
+    assert row['items.①'] == 'y'
+
+@pytest.mark.parametrize('output, filtered_out', [
+    ('bad.xlsx', 'keep.csv'),
+    ('keep.csv', 'bad.xlsx'),
+])
+def test_convert_keeps_both_outputs_when_one_cannot_be_written(
+    tmp_path: Path, output: str, filtered_out: str,
+):
+    """回帰テスト: 片方の書き出しに失敗したら、もう片方の既存の出力も変えないこと。"""
+    source = write_file(tmp_path / 'in.csv', 'id,a\n1,x\x01y\n2,x\x01y\n')
+    write_file(tmp_path / 'keep.csv', 'OLD\n')
+    with pytest.raises(ValueError, match='control characters'):
+        convert(
+            input_files=[str(source)],
+            output_file=str(tmp_path / output),
+            output_file_filtered_out=str(tmp_path / filtered_out),
+            list_actions=['filter:id==1'],
+        )
+    assert (tmp_path / 'keep.csv').read_text(encoding='utf-8') == 'OLD\n'
+    assert sorted(os.listdir(tmp_path)) == ['in.csv', 'keep.csv']
+
+@pytest.mark.parametrize('bad', ['output_valid', 'output_invalid', 'report_file'])
+def test_validate_keeps_every_output_when_one_cannot_be_written(tmp_path: Path, bad: str):
+    """回帰テスト: どれか1つの書き出しに失敗したら、ほかの既存の出力も変えないこと。"""
+    source = write_file(tmp_path / 'in.csv', 'id\n\x01\n1\x01\n')
+    schema = write_file(
+        tmp_path / 's.yaml', 'columns:\n  id:\n    pattern: "^1"\n',
+    )
+    outputs = {
+        name: tmp_path / (name + ('.xlsx' if name == bad else '.csv'))
+        for name in ['output_valid', 'output_invalid', 'report_file']
+    }
+    for path in outputs.values():
+        write_file(path, 'OLD\n')
+    with pytest.raises(ValueError, match='control characters'):
+        validate(
+            input_files=[str(source)],
+            schema_path=str(schema),
+            **{name: str(path) for name, path in outputs.items()},
+        )
+    for path in outputs.values():
+        assert path.read_text(encoding='utf-8') == 'OLD\n'
+    assert len(os.listdir(tmp_path)) == 5
+
+def test_damaged_excel_and_deep_json_exit_2(tmp_path: Path):
+    """
+    回帰テスト: 一部が壊れた Excel と深すぎる JSON が、違反を表す 1 で終わらないこと。
+    """
+    import openpyxl
+    import zipfile
+    book = openpyxl.Workbook()
+    book.active.append(['id'])
+    book.active.append(['1'])
+    book.save(tmp_path / 'ok.xlsx')
+    write_file(tmp_path / 's.yaml', 'columns:\n  id:\n    required: true\n')
+    names = []
+    for number, part in enumerate([
+        'xl/worksheets/sheet1.xml', 'xl/workbook.xml', 'xl/styles.xml',
+    ]):
+        names.append(f'cut{number}.xlsx')
+        with (
+            zipfile.ZipFile(tmp_path / 'ok.xlsx') as source,
+            zipfile.ZipFile(tmp_path / names[-1], 'w') as target,
+        ):
+            for name in source.namelist():
+                data = source.read(name)
+                target.writestr(name, data[:len(data) // 2] if name == part else data)
+    data = bytearray((tmp_path / 'ok.xlsx').read_bytes())
+    with zipfile.ZipFile(tmp_path / 'ok.xlsx') as source:
+        info = source.getinfo('xl/worksheets/sheet1.xml')
+    start = info.header_offset + 30 + len(info.filename)
+    data[start:start + 20] = b'\xff' * 20
+    (tmp_path / 'deflate.xlsx').write_bytes(data)
+    (tmp_path / 'ole.xls').write_bytes(bytes.fromhex('d0cf11e0a1b11ae1') + b'\0' * 1000)
+    write_file(tmp_path / 'deep.jsonl', '{"a":' * 100000 + '1' + '}' * 100000)
+    write_file(tmp_path / 'deep.json', '[' * 100000 + ']' * 100000)
+    for name in [*names, 'deflate.xlsx', 'ole.xls', 'deep.jsonl', 'deep.json']:
+        result = run_tabpro('validate', name, '--schema', 's.yaml', cwd=tmp_path)
+        assert result.returncode == 2, result.stderr
+        assert 'Traceback' not in result.stderr
+        assert name in result.stderr.split('error: ')[1]
+
+def make_nested(depth: int) -> dict:
+    """キー a の下に、合わせて depth 段の入れ子を持つオブジェクトを作る。"""
+    value: object = 1
+    for _ in range(depth):
+        value = {'a': value}
+    assert isinstance(value, dict)
+    return value
+
+def test_deeply_nested_objects(tmp_path: Path):
+    """回帰テスト: 深い入れ子を扱え、上限を超えたら場所を示すエラーになること。"""
+    data = make_nested(100)
+    source = write_file(tmp_path / 'in.jsonl', json.dumps(data) + '\n')
+    convert(input_files=[str(source)], output_file=str(tmp_path / 'out.jsonl'))
+    assert read_jsonl(tmp_path / 'out.jsonl') == [data]
+    convert(input_files=[str(source)], output_file=str(tmp_path / 'out.csv'))
+    convert(
+        input_files=[str(tmp_path / 'out.csv')], output_file=str(tmp_path / 'back.jsonl'),
+    )
+    column = '.'.join('a' * 100)
+    assert read_csv(tmp_path / 'out.csv') == [{column: '1'}]
+    assert read_jsonl(tmp_path / 'back.jsonl')[0]['a']['a'] is not None
+    sort(['a'], [str(source)], output_file=str(tmp_path / 'sorted.jsonl'))
+    aggregate(input_files=[str(source)], output_file=str(tmp_path / 'report.json'))
+    write_file(source, '{"a": 1}\n' + json.dumps(make_nested(101)) + '\n')
+    with pytest.raises(ValueError, match=r'100 levels deep: line 2 of .*in\.jsonl'):
+        convert(input_files=[str(source)], output_file=str(tmp_path / 'out.jsonl'))
+
+def test_paths_and_names_with_brackets_are_shown_as_they_are(
+    tmp_path: Path, capsys, monkeypatch,
+):
+    """
+    回帰テスト: 角かっこを含むパスや列名が、表示の書式として解釈されないこと。
+
+    '[/' の形を含むと、表示するだけで処理全体が落ちていた。
+    """
+    import openpyxl
+    monkeypatch.setenv('COLUMNS', '300')
+    monkeypatch.chdir(tmp_path)
+    # NOTE: パスは 'z[/q]/…' になり、閉じる書式と同じ形になる
+    folder = Path('z[') / 'q]'
+    folder.mkdir(parents=True)
+    write_file(folder / 'in.csv', 'id,a\n1,x\n\n')
+    write_file(folder / 'in.jsonl', '{"id": "1", "a": "x"}\n\n')
+    write_file(folder / 'in.json', '[{"id": "1"}]')
+    (folder / 'sjis.csv').write_bytes('id\nテスト\n'.encode('cp932'))
+    book = openpyxl.Workbook()
+    book.active.append(['id'])
+    book.active.append(['1'])
+    book.create_sheet('other').append(['id'])
+    book.save(folder / 'in.xlsx')
+    write_file(folder / 's.yaml', 'columns:\n  id:\n  id:\nx[/y]: 1\n')
+    write_file(folder / 'c.yaml', 'x[/y]: 1\nprocess:\n  split: "[/y]"\n  z[/y]: 1\n')
+    for name in ['in.csv', 'in.jsonl', 'in.json', 'sjis.csv', 'in.xlsx']:
+        for output in ['out.csv', 'out.json', 'out.jsonl', 'out.xlsx']:
+            convert(
+                input_files=[str(folder / name)],
+                output_file=str(folder / output),
+                output_file_filtered_out=str(folder / 'filtered.csv'),
+                config_path=str(folder / 'c.yaml'),
+                ignore_file_rows=['[/y]:0'],
+                sheet='Sheet' if name == 'in.xlsx' else None,
+            )
+    convert(input_files=[str(folder / 'in.xlsx')], output_file=str(folder / 'out.csv'))
+    convert(
+        input_files=[str(folder / 'in.csv')], output_file=str(folder / 'out.csv'),
+        all_sheets=True,
+    )
+    assert f'Loading CSV data from: {folder}/in.csv' in shown_text(capsys)
+    validate(
+        input_files=[str(folder / 'in.csv')],
+        schema_path=str(folder / 's.yaml'),
+        report_file=str(folder / 'report.csv'),
+    )
+    aggregate(
+        input_files=[str(folder / 'in.csv')],
+        output_file=str(folder / 'report.json'),
+        list_keys_to_show_duplicates=['[/x]'],
+    )
+    assert "['[/x]'] were not found" in shown_text(capsys)
+    compare(
+        str(folder / 'in.csv'), str(folder / 'in.jsonl'),
+        str(folder / 'diff.csv'), query_keys=['id'],
+    )
+    merge(
+        [str(folder / 'in.csv')], [str(folder / 'in.jsonl')], ['id'],
+        output_base_data_file=str(folder / 'merged.csv'), merge_fields=['[/x]'],
+    )
+    assert "['[/x]'] were not found" in shown_text(capsys)
+
+@pytest.mark.parametrize('previous, modification, expected', [
+    # オブジェクトを null や文字列で置き換える
+    ({'a': {'b': 1, 'c': {'d': 2}}}, {'a': None}, {'a': ''}),
+    ({'a': {'b': 1}}, {'a': 'x'}, {'a': 'x'}),
+    ({'a': {'b': {'c': 1}, 'd': 2}}, {'a': {'b': 'x'}}, {'a.b': 'x', 'a.d': '2'}),
+    # 値や配列をオブジェクトで置き換える
+    ({'a': 'x'}, {'a': {'b': 1}}, {'a.b': '1'}),
+    ({'a': [1]}, {'a': {'b': {'c': 1}}}, {'a.b.c': '1'}),
+])
+def test_merge_drops_columns_of_the_replaced_value(
+    tmp_path: Path, previous: dict, modification: dict, expected: dict,
+):
+    """回帰テスト: 値の形が変わる修正で、CSV にだけ古い値の列が残らないこと。"""
+    old = write_file(tmp_path / 'old.jsonl', json.dumps({'id': 1, **previous}) + '\n')
+    new = write_file(tmp_path / 'new.jsonl', json.dumps({'id': 1, **modification}) + '\n')
+    merge([str(old)], [str(new)], ['id'], output_base_data_file=str(tmp_path / 'out.csv'))
+    rows = [
+        {key: value for key, value in row.items() if not key.startswith('__staging__')}
+        for row in read_csv(tmp_path / 'out.csv')
+    ]
+    assert rows == [{'id': '1', **expected}]
+
+def test_merge_of_flat_tables_keeps_similar_column_names(tmp_path: Path):
+    """CSV どうしの merge では、'Q1' の修正で 'Q1.1' の列の値を失わないこと。"""
+    for header in ['id,Q1,Q1.1', 'id,Q1.1,Q1']:
+        old = write_file(tmp_path / 'old.csv', f'{header}\n1,x,y\n')
+        new = write_file(tmp_path / 'new.csv', 'id,Q1\n1,z\n')
+        merge([str(old)], [str(new)], ['id'], output_base_data_file=str(tmp_path / 'out.csv'))
+        row = read_csv(tmp_path / 'out.csv')[0]
+        assert row['Q1'] == 'z'
+        assert row['Q1.1'] in ('x', 'y')
+
+def test_merge_warns_about_unknown_merge_fields(tmp_path: Path, capsys, monkeypatch):
+    """回帰テスト: 修正のどの行にも無い --merge-fields の列を警告すること。"""
+    monkeypatch.setenv('COLUMNS', '300')
+    old = write_file(tmp_path / 'old.csv', 'id,a,b\n1,x,y\n2,x,y\n')
+    new = write_file(tmp_path / 'new.jsonl', '{"id": 1, "a": "z"}\n{"id": 2, "b": "z"}\n')
+    output = str(tmp_path / 'out.jsonl')
+    merge(
+        [str(old)], [str(new)], ['id'], output_base_data_file=output,
+        merge_fields=['a', 'aa', 'b'],
+    )
+    assert "--merge-fields column(s) ['aa'] were not found" in shown_text(capsys)
+    merge(
+        [str(old)], [str(new)], ['id'], output_base_data_file=output,
+        merge_fields=['a', 'b'],
+    )
+    assert 'warning' not in shown_text(capsys)
+
+def test_unknown_action_options_are_warned(csv_file: Path, tmp_path: Path, capsys, monkeypatch):
+    """回帰テスト: アクションのオプション名の間違いを警告すること。"""
+    monkeypatch.setenv('COLUMNS', '400')
+    options = dict(
+        input_files=[str(csv_file)], output_file=str(tmp_path / 'out.jsonl'),
+    )
+    actions = ['cast:score=score:as=str,defualt=0,requird', 'omit:note:purge']
+    convert(list_actions=actions, **options)
+    shown = shown_text(capsys)
+    assert "unknown option(s) ['defualt', 'requird'] of the action" in shown
+    assert 'supported: as, required, default' in shown
+    assert shown.count('unknown option') == 1
+    convert(list_actions=actions, no_warnings=True, **options)
+    assert 'unknown option' not in shown_text(capsys)
+
+def test_documented_action_options_are_known(csv_file: Path, tmp_path: Path, capsys):
+    """README の表にあるオプションでは、警告しないこと。"""
+    convert(
+        input_files=[str(csv_file)],
+        output_file=str(tmp_path / 'out.jsonl'),
+        list_actions=[
+            'assign:a=name:default=x,required,ignore-empty',
+            'assign-constant:b=1:type=int',
+            'assign-id:c=name:context=score,reverse=false',
+            'cast:d=score:as=int,required,default=0',
+            'split:e=name:delimiter=l',
+            'join:f=e:delimiter=-',
+            'parse:g=score:as=literal,required,default=1',
+            'parse-json:h=score:required',
+            'push:e=name:condition=name',
+            'replace:i=name:old=a,new=b,count=1,recursive',
+            'replace-string:j=name:old=a,new=b',
+            'omit:note:purge',
+        ],
+    )
+    assert 'unknown option' not in shown_text(capsys)
+
+def test_config_rejects_python_objects(csv_file: Path, tmp_path: Path):
+    """回帰テスト: 設定ファイルで、Python のオブジェクトを作るタグを受け付けないこと。"""
+    import yaml
+    config = write_file(
+        tmp_path / 'c.yaml',
+        'process:\n  assign_constants:\n    x: !!python/tuple [1, 2]\n',
+    )
+    with pytest.raises(yaml.YAMLError, match='python/tuple'):
+        convert(
+            input_files=[str(csv_file)],
+            output_file=str(tmp_path / 'out.jsonl'),
+            config_path=str(config),
+        )
+    assert not (tmp_path / 'out.jsonl').exists()
+
+def test_sheet_can_be_chosen_in_every_command(tmp_path: Path):
+    """sort・merge・compare でも --sheet と --all-sheets を使えること。"""
+    import openpyxl
+    for name, label in [('a.xlsx', 'x'), ('b.xlsx', 'y')]:
+        book = openpyxl.Workbook()
+        book.active.append(['id', 'label'])
+        book.active.append(['3', 'first'])
+        sheet = book.create_sheet('second')
+        sheet.append(['id', 'label'])
+        sheet.append(['2', label])
+        sheet.append(['1', label])
+        book.save(tmp_path / name)
+    def run(*args: str) -> list[dict]:
+        result = run_tabpro(*args, 'out.jsonl', cwd=tmp_path)
+        assert result.returncode == 0, result.stderr
+        assert 'warning' not in result.stderr
+        return read_jsonl(tmp_path / 'out.jsonl')
+    rows = run('sort', 'a.xlsx', '-K', 'id', '--sheet', 'second', '-O')
+    assert rows == [{'id': '1', 'label': 'x'}, {'id': '2', 'label': 'x'}]
+    rows = run('sort', 'a.xlsx', '-K', 'id', '--all-sheets', '-O')
+    assert [row['id'] for row in rows] == ['1', '2', '3']
+    rows = run(
+        'merge', '--old', 'a.xlsx', '--new', 'b.xlsx', '-K', 'id',
+        '--sheet', 'second', '--output-base',
+    )
+    assert [row['label'] for row in rows] == ['y', 'y']
+    rows = run('compare', 'a.xlsx', 'b.xlsx', '-Q', 'id', '--sheet', 'second', '-O')
+    assert [row['key'] for row in rows] == ['1', '2']
+    rows = run('compare', 'a.xlsx', 'b.xlsx', '-Q', 'id', '--all-sheets', '-O')
+    assert [row['key'] for row in rows] == ['1', '2']
+
+def read_header(path: Path) -> list[str]:
+    """CSV の見出しを読み、データの行が無いことを確認する。"""
+    with open(path, 'r', encoding='utf-8', newline='') as f:
+        rows = list(csv.reader(f))
+    assert len(rows) == 1
+    return rows[0]
+
+def test_header_is_written_without_rows(tmp_path: Path):
+    """回帰テスト: sort・merge・validate も、1行も書かないときに見出しを書くこと。"""
+    empty = write_file(tmp_path / 'empty.csv', 'id,a,a\n')
+    sort(['id'], [str(empty)], output_file=str(tmp_path / 'out.csv'))
+    assert read_header(tmp_path / 'out.csv') == ['id', 'a']
+    sort(['id'], [str(empty)], output_file=str(tmp_path / 'out.xlsx'))
+    assert pd_columns(tmp_path / 'out.xlsx') == ['id', 'a']
+    base = write_file(tmp_path / 'base.csv', 'id,a\n1,x\n')
+    new = write_file(tmp_path / 'new.csv', 'id,a,added\n1,y,z\n')
+    # NOTE: 行がある場合と同じ見出しになる
+    merge(
+        [str(base)], [str(new)], ['id'],
+        output_modified_data_file=str(tmp_path / 'modified.csv'),
+        output_remaining_data_file=str(tmp_path / 'remaining.csv'),
+    )
+    merge(
+        [str(base)], [str(empty)], ['id'],
+        output_remaining_data_file=str(tmp_path / 'all.csv'),
+    )
+    expected = list(read_csv(tmp_path / 'all.csv')[0])
+    assert expected[:2] == ['id', 'a']
+    assert read_header(tmp_path / 'remaining.csv') == expected
+    merge(
+        [str(empty)], [str(empty)], ['id'],
+        output_base_data_file=str(tmp_path / 'merged.csv'),
+    )
+    assert read_header(tmp_path / 'merged.csv') == expected
+    for schema_text, source in [('{}', base), ('{type: int}', new)]:
+        schema = write_file(tmp_path / 's.yaml', f'columns:\n  a: {schema_text}\n')
+        validate(
+            input_files=[str(source)], schema_path=str(schema),
+            output_valid=str(tmp_path / 'valid.csv'),
+            output_invalid=str(tmp_path / 'invalid.csv'),
+            report_file=str(tmp_path / 'report.csv'),
+        )
+        if source == base:
+            # NOTE: 違反があるときと同じ見出しになる
+            header = read_header(tmp_path / 'report.csv')
+            assert (tmp_path / 'invalid.csv').read_bytes() == b''
+        else:
+            assert header == list(read_csv(tmp_path / 'report.csv')[0])
+            assert read_header(tmp_path / 'valid.csv') == ['id', 'a', 'added']
+
+def pd_columns(path: Path) -> list[str]:
+    """Excel の見出しを読む。"""
+    import openpyxl
+    return [cell.value for cell in openpyxl.load_workbook(path).active[1]]
+
+def test_config_filter_operators(tmp_path: Path):
+    """回帰テスト: 設定ファイルの empty と not-empty で、value を省略できること。"""
+    source = write_file(tmp_path / 'in.csv', 'id,a\n1,x\n2,\n')
+    config = tmp_path / 'c.yaml'
+    for operator, expected in [('empty', ['2']), ('not-empty', ['1'])]:
+        write_file(
+            config, f'process:\n  filter:\n    - {{field: a, operator: {operator}}}\n',
+        )
+        convert(
+            input_files=[str(source)], output_file=str(tmp_path / 'out.jsonl'),
+            config_path=str(config),
+        )
+        assert [row['id'] for row in read_jsonl(tmp_path / 'out.jsonl')] == expected
+    for item, message in [
+        ("{field: a, operator: '=='}", 'value is required'),
+        # NOTE: 知らない演算子は、行が無くても設定を読む時点で誤りになる
+        ("{field: a, operator: '=>', value: 1}", 'Unsupported operator: =>'),
+    ]:
+        write_file(config, f'process:\n  filter:\n    - {item}\n')
+        with pytest.raises(ValueError, match=message):
+            convert(
+                input_files=[str(write_file(tmp_path / 'empty.csv', 'id,a\n'))],
+                output_file=str(tmp_path / 'out.jsonl'),
+                config_path=str(config),
+            )
+
+def test_pick_column_with_an_equal_sign(tmp_path: Path):
+    """回帰テスト: '=' を含む列を、名前を変えて取り出せること。"""
+    source = write_file(tmp_path / 'in.csv', 'a=b\n1\n')
+    convert(
+        input_files=[str(source)], output_file=str(tmp_path / 'out.jsonl'),
+        list_pick_columns=['x=a=b'],
+    )
+    assert read_jsonl(tmp_path / 'out.jsonl') == [{'x': '1'}]
+
+@pytest.mark.parametrize('query, is_allowed', [
+    ("SELECT 'a;b' AS x", True),
+    ("SELECT 'it''s;' AS \"x;y\";", True),
+    ("SELECT 'a -- b;c' AS x -- d;e", True),
+    ("/* a;b */ SELECT 1 /* it's */ + 2 -- it's", True),
+    ("SELECT 'a'; SELECT 'b'", False),
+    # 文字列の中の -- や /* を、コメントの始まりとみなさない
+    ("SELECT '--'; SELECT 2", False),
+    ("SELECT '/*'; SELECT 2 --*/", False),
+    # 閉じていない引用符や、終わりがデータベースによって変わる引用符
+    ("SELECT 'a; SELECT 2", False),
+    ("SELECT '\\''; SELECT ' 2'", False),
+    ("SELECT $$'$$; SELECT ' 2'", False),
+    ("SELECT [it's]; SELECT ' 2'", False),
+    ("SELECT 1 /* /* */ ' */; SELECT ' 2'", False),
+])
+def test_dbq_single_statement_check(query: str, is_allowed: bool):
+    """回帰テスト: 文字列の中の ';' を許し、2つ目の命令は見落とさないこと。"""
+    from tabpro.core.io.extensions.io_dbq import ensure_read_only
+    if is_allowed:
+        ensure_read_only(query)
+    else:
+        with pytest.raises(QuerySpecError, match='single statement'):
+            ensure_read_only(query)
+
+def test_schema_duplicate_keys_are_warned(tmp_path: Path, capsys, monkeypatch):
+    """回帰テスト: スキーマに同じ列を2回書いたことを警告すること。"""
+    from rich.console import Console
+    monkeypatch.setenv('COLUMNS', '300')
+    schema = write_file(
+        tmp_path / 's.yaml', 'columns:\n  n: {type: int}\n  m: {}\n  n: {}\n',
+    )
+    load_schema(str(schema), console=Console())
+    assert "duplicate key(s) ['n']; the last value wins" in shown_text(capsys)
+    load_schema(str(schema), console=Console(), no_warnings=True)
+    assert 'duplicate' not in shown_text(capsys)
+    # NOTE: '<<' で取り込んだ規則の上書きは、重複ではない
+    write_file(
+        schema,
+        'columns:\n  a: &base {type: int, required: true}\n'
+        '  b: {<<: *base, required: false}\n  c: *base\n',
+    )
+    columns = load_schema(str(schema), console=Console()).columns
+    assert 'duplicate' not in shown_text(capsys)
+    assert [column.required for column in columns] == [True, False, True]
+
+@pytest.mark.parametrize('name', ['in.csv', 'in.tsv', 'in.json', 'in.jsonl'])
+@pytest.mark.parametrize('encoding, bom', [
+    ('utf-8', b'\xef\xbb\xbf'), ('UTF8', b'\xef\xbb\xbf'), ('utf-8', b''),
+    ('utf-16-le', b'\xff\xfe'), ('utf-16-be', b'\xfe\xff'), ('utf-16-le', b''),
+])
+def test_explicit_encoding_skips_the_bom(
+    tmp_path: Path, name: str, encoding: str, bom: bytes,
+):
+    """回帰テスト: 文字コードを明示しても、BOM が先頭の列名に付かないこと。"""
+    text = {
+        'in.csv': 'id,a\n1,あ\n', 'in.tsv': 'id\ta\n1\tあ\n',
+        'in.json': '[{"id": "1", "a": "あ"}]', 'in.jsonl': '{"id": "1", "a": "あ"}\n',
+    }[name]
+    (tmp_path / name).write_bytes(bom + text.encode(encoding))
+    rows = [
+        dict(row.items())
+        for row in Loader(str(tmp_path / name), quiet=True, encoding=encoding)
+    ]
+    assert rows == [{'id': '1', 'a': 'あ'}]
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='POSIX のシグナルを使うため')
+@pytest.mark.parametrize('name, returncode, message', [
+    ('SIGINT', 130, 'interrupted'),
+    ('SIGTERM', 143, 'terminated'),
+])
+def test_stopping_by_a_signal_cleans_up(
+    tmp_path: Path, name: str, returncode: int, message: str,
+):
+    """回帰テスト: 途中で止めても、書きかけのファイルとトレースバックが残らないこと。"""
+    import signal
+    import time
+    # NOTE: 書き手が閉じるまで読み終わらない入力で、変換を途中で待たせる
+    os.mkfifo(tmp_path / 'in.jsonl')
+    write_file(tmp_path / 'out.jsonl', 'OLD\n')
+    process = subprocess.Popen(
+        [
+            sys.executable, '-m', 'tabpro.cli', 'convert', 'in.jsonl',
+            '--encoding', 'cp932', '--output', 'out.jsonl',
+        ],
+        cwd=tmp_path, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        # NOTE: テストを背景で動かすと、SIGINT を無視する設定が引き継がれる
+        preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
+    )
+    try:
+        deadline = time.monotonic() + 30
+        while not list(tmp_path.glob('.out.jsonl.*.tmp')):
+            assert process.poll() is None and time.monotonic() < deadline
+            time.sleep(0.05)
+        process.send_signal(getattr(signal, name))
+        _, stderr = process.communicate(timeout=30)
+    finally:
+        process.kill()
+    assert process.returncode == returncode, stderr
+    assert b'Traceback' not in stderr
+    assert stderr.decode('utf-8').strip().endswith(message)
+    assert sorted(os.listdir(tmp_path)) == ['in.jsonl', 'out.jsonl']
+    assert (tmp_path / 'out.jsonl').read_text(encoding='utf-8') == 'OLD\n'

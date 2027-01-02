@@ -26,10 +26,13 @@ from rich.markup import escape
 from rich.table import Table
 
 from . classes.row import Row
+from . config import warn_duplicate_config_keys
 from . constants import VIOLATIONS_FIELD
 
 from . io import (
+    abort_writers,
     check_writer,
+    close_writers,
     get_loader,
     get_writer,
     raise_error_if_output_overlaps,
@@ -187,6 +190,50 @@ class Schema:
 # スキーマのトップレベルに書ける既知のキー
 KNOWN_SCHEMA_KEYS = ('columns', 'unknown_columns')
 
+# 違反の一覧 (--report) の列
+REPORT_COLUMNS = ['file', 'row_index', 'column', 'rule', 'expected', 'actual']
+
+def find_duplicate_keys(
+    node: yaml.Node | None,
+) -> list[str]:
+    '''
+    YAML の中で、同じマッピングに2回以上書かれたキーを探す。
+
+    NOTE:
+        YAML の読み込みでは後の値が残り、前の値は黙って捨てられる。
+        '<<' による取り込みを展開する前の形で調べるため、取り込んだ値を
+        上書きする書き方は重複とみなさない。
+
+    Args:
+        node: yaml.compose() の戻り値。
+
+    Returns:
+        重複したキーのリスト。
+    '''
+    duplicates: list[str] = []
+    visited: set[int] = set()
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        # NOTE: 別名 (*name) は同じノードを指すため、2回は調べない
+        if current is None or id(current) in visited:
+            continue
+        visited.add(id(current))
+        if isinstance(current, yaml.SequenceNode):
+            stack.extend(reversed(current.value))
+        if not isinstance(current, yaml.MappingNode):
+            continue
+        seen: set[tuple[str, str]] = set()
+        for key_node, _ in current.value:
+            if not isinstance(key_node, yaml.ScalarNode):
+                continue
+            key = (key_node.tag, key_node.value)
+            if key in seen and key_node.value not in duplicates:
+                duplicates.append(key_node.value)
+            seen.add(key)
+        stack.extend(value for _, value in reversed(current.value))
+    return duplicates
+
 def load_schema(
     schema_path: str,
     console: Console | None = None,
@@ -213,9 +260,19 @@ def load_schema(
             f'Only YAML schema files are supported: {schema_path}'
         )
     with open(schema_path, 'r', encoding='utf-8') as f:
-        loaded = yaml.safe_load(f)
+        text = f.read()
+    loaded = yaml.safe_load(text)
     if not isinstance(loaded, Mapping):
         raise SchemaError('Schema must be a mapping.')
+    # NOTE:
+    #   同じ列を2回書くと前の規則が捨てられ、検査されないまま
+    #   合格になっていた。
+    warn_duplicate_config_keys(
+        find_duplicate_keys(yaml.compose(text, Loader=yaml.SafeLoader)),
+        f'schema file {schema_path}',
+        console=console,
+        no_warnings=no_warnings,
+    )
     # NOTE:
     #   以前は未知のトップレベルキー (unknown_colums のようなタイポ) が
     #   黙って無視され、意図した検査モードが効かないまま検査が進んでいた。
@@ -227,8 +284,8 @@ def load_schema(
         if list_unknown_keys:
             shown = ', '.join(f'"{key}"' for key in sorted(list_unknown_keys))
             console.log(
-                f'[yellow]warning: unknown key(s) {shown} in the schema '
-                f'file {schema_path} were ignored '
+                f'[yellow]warning: unknown key(s) {escape(shown)} in the schema '
+                f'file {escape(schema_path)} were ignored '
                 f"(known keys: 'columns', 'unknown_columns').[/yellow]"
             )
     dict_columns = loaded.get('columns')
@@ -562,12 +619,15 @@ def validate(
     progress.start()
     console = progress.console
     console.log('input_files: ', input_files)
-    console.log('schema: ', schema_path)
+    console.log('schema: ', escape(schema_path))
     result = ValidationResult()
     # NOTE: unique の判定は入力全体にまたがるため、ファイルをまたいで保持する
     state = ValidationState()
     writer_valid = None
     writer_invalid = None
+    writer_report = None
+    # NOTE: 1行も無い場合に見出しだけを書くため、入力の列を覚えておく
+    input_columns: list[str] | None = None
     try:
         if output_valid:
             writer_valid = get_writer(output_valid, progress=progress)
@@ -583,6 +643,8 @@ def validate(
                 encoding=encoding,
             )
             for index, row in enumerate(loader):
+                if input_columns is None:
+                    input_columns = list(row.flat.keys())
                 result.num_rows += 1
                 violations = validate_row(
                     row, schema, state=state, file_path=input_file,
@@ -609,24 +671,26 @@ def validate(
                     #   捨ててはならない違反情報とは性質が逆であるため。
                     row[VIOLATIONS_FIELD] = violations
                     writer_invalid.push_row(row)
+            if input_columns is None:
+                input_columns = loader.columns
+        if writer_valid and result.num_valid == 0:
+            writer_valid.write_header_only(
+                list(dict.fromkeys(input_columns or []))
+            )
+        if report_file:
+            console.log('writing report into: ', escape(str(report_file)))
+            writer_report = get_writer(report_file, progress=progress)
+            writer_report.push_rows([
+                Row.from_dict(violation) for violation in result.violations
+            ])
+            if not result.violations:
+                writer_report.write_header_only(REPORT_COLUMNS)
+        close_writers([writer_valid, writer_invalid, writer_report])
     except BaseException:
         # NOTE: 途中までの行だけの出力を、検査を終えたもののように残さない
-        for writer in [writer_valid, writer_invalid]:
-            if writer:
-                writer.abort()
+        abort_writers([writer_valid, writer_invalid, writer_report])
         raise
-    if writer_valid:
-        writer_valid.close()
-    if writer_invalid:
-        writer_invalid.close()
     result.unknown_columns = state.unknown_columns
-    if report_file:
-        console.log('writing report into: ', report_file)
-        writer_report = get_writer(report_file, progress=progress)
-        writer_report.push_rows([
-            Row.from_dict(violation) for violation in result.violations
-        ])
-        writer_report.close()
     print_summary(console, result)
     progress.stop()
     return result
