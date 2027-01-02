@@ -61,7 +61,7 @@ def setup_parser(
         #   extend にすることで繰り返し指定が累積される。
         action='extend',
         nargs='+',
-        help='Pick column map',
+        help='Columns to output, optionally renamed as NEW=OLD',
     )
     parser.add_argument(
         '--action-delimiter', '--do-delimiter', '--do-delim',
@@ -89,7 +89,7 @@ def setup_parser(
         action='extend',
         nargs='+',
         type=str,
-        help='Ignore tuples of file name and row index',
+        help='Rows to skip, as FILE:INDEX (the first data row is 0)',
     )
     parser.add_argument(
         '--output-debug',

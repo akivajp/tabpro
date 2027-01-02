@@ -63,17 +63,17 @@ def setup_parser(
     parser.add_argument(
         '--allow-duplicate-conventional-keys', '--allow-duplicate-conventional',
         action='store_true',
-        help='Allow duplicate conventional keys',
+        help='Allow duplicate keys in the previous files',
     )
     parser.add_argument(
         '--allow-duplicate-modification-keys', '--allow-duplicate-modification',
         action='store_true',
-        help='Allow duplicate modification keys',
+        help='Allow duplicate keys in the modification files',
     )
     parser.add_argument(
         '--ignore-not-found',
         action='store_true',
-        help='Ignore not found',
+        help='Skip modification rows whose key is not in the previous files, instead of failing',
     )
     parser.add_argument(
         '--output-base-data-file', '--output-base',
@@ -109,7 +109,7 @@ def setup_parser(
     parser.add_argument(
         '--use-staging', '--staging',
         action='store_true',
-        help='Use staging fields files',
+        help='Same as --merge-staging',
     )
     parser.add_argument(
         '--limit',

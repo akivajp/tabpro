@@ -88,7 +88,7 @@ def setup_parser(
         required=False,
         default=100,
         type=int,
-        help='Show count max length',
+        help='Truncate displayed values to this length (default 100)',
     )
     parser.add_argument(
         '--compare-columns', '--compare-column', '--compare',

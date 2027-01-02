@@ -58,8 +58,9 @@ warning: book.xlsx has 3 sheets; reading only 'first' and skipping
 
 `--sheet NAME` picks one, and `--all-sheets` reads every visible sheet in
 order, recording which sheet each row came from in the staging area. Both are
-accepted by `convert`, `aggregate` and `validate`. Nested JSON values are flattened to dot-separated columns when
-written to CSV/TSV/Excel (`user.name`), and rebuilt into nested objects when
+accepted by `convert`, `aggregate` and `validate`.
+
+Nested JSON values are flattened to dot-separated columns when written to CSV/TSV/Excel (`user.name`), and rebuilt into nested objects when
 written back to JSON/JSON Lines. A dot at the start or the end of a column name,
 or next to another dot, does not nest: `No.` and `.NET` stay as they are.
 
@@ -167,7 +168,7 @@ To see the staging area instead of discarding it, pass `--output-debug`.
 ### Tracing a row back to where it came from
 
 Every command records, in the staging area, the file and row index a row came
-from. Crucially, **a row that already carries that information keeps it**: it
+from (the index leaves out the header and starts at 0). Crucially, **a row that already carries that information keeps it**: it
 is not overwritten with the name of whatever intermediate file it passed
 through. So a pipeline can carry the origin all the way to the end and drop it
 only at the last step.
@@ -207,7 +208,7 @@ tabpro convert [options] <input_file>... --output <output_file>
 | `--do-actions`, `--actions`, `--do` | Actions to apply (see below) |
 | `--pick-columns`, `--pick` | Columns to emit, optionally renamed as `new=old` |
 | `--action-delimiter` | Separator inside action strings (default `:`) |
-| `--ignore-file-rows`, `--ignore` | Skip specific rows, given as `file:index` |
+| `--ignore-file-rows`, `--ignore` | Skip specific rows, given as `file:index`; the first data row is 0 |
 | `--no-header` | Treat CSV/TSV input as having no header row; columns become `0`, `1`, … |
 | `--sheet` | Excel sheet to read (default: the first visible one) |
 | `--all-sheets` | Read every visible sheet of an Excel workbook |
@@ -423,7 +424,9 @@ thing that must survive it.
 
 `--report` takes any supported extension, so `violations.xlsx` gives you a
 spreadsheet — one row per violation, with the file and row index — that can
-go straight back to whoever filled the form in.
+go straight back to whoever filled the form in. The index starts at 0 for the
+first data row, so without blank rows it is 2 less than the row number Excel
+shows.
 
 The exit status is meant to be used from a script:
 
@@ -543,6 +546,10 @@ is stringified as `None` before the comparison), so `filter:x!=None`
 drops rows without an `x` as well. This asymmetry is the documented
 behavior for now; revisiting how missing fields are treated in
 comparisons may change it.
+
+The numeric comparisons (`>`, `>=`, `<`, `<=`) stop with an error at a row that
+has the column but no value in it, or a value that is not a number. If some rows
+are empty, put `filter-not-empty` first.
 
 ```bash
 # Separate rows whose id does not look like a 4-digit number,

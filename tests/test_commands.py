@@ -463,6 +463,25 @@ def test_merge_rejects_output_same_as_input(tmp_path: Path):
         )
     assert base.read_text() == 'id,name\n1,alice\n'
 
+def test_convert_warns_when_no_output_is_given(csv_file: Path, capsys):
+    """出力の指定を忘れたときは、何も書かないことを知らせる (--no-warnings で消せる)。"""
+    convert(input_files=[str(csv_file)])
+    captured = capsys.readouterr()
+    assert 'no output file was given' in (captured.out + captured.err)
+    convert(input_files=[str(csv_file)], no_warnings=True)
+    captured = capsys.readouterr()
+    assert 'no output file was given' not in (captured.out + captured.err)
+
+def test_merge_warns_when_no_output_is_given(tmp_path: Path, capsys):
+    """merge も、書き出し先が1つも無ければ知らせる。"""
+    base = tmp_path / 'base.csv'
+    base.write_text('id,name\n1,alice\n')
+    mods = tmp_path / 'mods.csv'
+    mods.write_text('id,name\n1,bob\n')
+    merge(previous_files=[str(base)], modification_files=[str(mods)], keys=['id'])
+    captured = capsys.readouterr()
+    assert 'no output file was given' in (captured.out + captured.err)
+
 def test_merge_rejects_output_paths_overlapping_each_other(tmp_path: Path):
     """3つの書き出し先のうち2つが同じパスならエラーになる。"""
     base = tmp_path / 'base.csv'

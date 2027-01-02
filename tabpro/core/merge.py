@@ -113,6 +113,16 @@ def merge(
         ],
         input_files=previous_files + modification_files,
     )
+    if not (
+        output_base_data_file
+        or output_modified_data_file
+        or output_remaining_data_file
+    ):
+        # NOTE: 出力の指定を忘れると、何も書かずに成功で終わっていた
+        console.log(
+            '[yellow]warning: no output file was given; '
+            'nothing will be written[/yellow]'
+        )
     for previous_file in previous_files:
         if not os.path.exists(previous_file):
             raise FileNotFoundError(f'File not found: {previous_file}')

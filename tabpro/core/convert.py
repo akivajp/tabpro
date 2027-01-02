@@ -181,6 +181,12 @@ def convert(
             list_actions,
             action_delimiter=action_delimiter,
         )
+    if not output_file and not output_file_filtered_out and not no_warnings:
+        # NOTE: 出力の指定を忘れると、何も書かずに成功で終わっていた
+        console.log(
+            '[yellow]warning: no output file was given; '
+            'nothing will be written[/yellow]'
+        )
     writer = None
     if output_file:
         writer = get_writer(
